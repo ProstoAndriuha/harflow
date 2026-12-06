@@ -91,3 +91,9 @@ Priorities: `P0` (Critical) | `P1` (Core) | `P2` (Important) | `P3` (Enhancement
 - `P6-01`: Phase 6 — Mock Replay server, Validation Center, Golden SDK tests (`harflow-replay`)
 - `P7-01`: Phase 7 — Native Tauri 2 desktop bundling, installers, security hardening (`apps/desktop`)
 - `P8-01`: Phase 8 — Optional sanitized-context AI assistant & extended generators (`harflow-ai`)
+
+## Upstream issue #3 — Header redaction regression coverage
+
+Status: DONE. Verified the existing sanitizer through the normalizer for mixed-case sensitive headers, header-derived cookies, benign-header preservation, and equivalent in-memory/streaming imports. Use synthetic values only. Run the normalizer tests, security tests and repository quality gates; record actual results before marking complete.
+
+Verification: 60 Rust workspace tests passed; formatting and strict workspace clippy passed; security all-target tests passed; frontend lint, typecheck, 19 tests and build passed. A deliberate API-key sanitizer bypass failed the new regression test; the restored implementation passed. Independent review found no issues. Production sanitizer behavior is unchanged.

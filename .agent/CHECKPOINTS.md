@@ -161,3 +161,15 @@
   - GitHub Actions cloud runners on `ProstoAndriuha/harflow` remain gated by a remote GitHub account billing lock; all CI gates were verified locally.
 - **Remote Sync Target:** `origin/main` (`https://github.com/ProstoAndriuha/harflow`).
 - **Recommended Next Task:** `P5-01` — OpenAPI 3.1 generator (`paths`, `parameters`, `requestBody`, `responses`, `$ref` schemas, `securitySchemes`, diagnostics) (`crates/harflow-openapi`).
+
+## Issue #3 — Header redaction regression coverage
+
+- Timestamp: 2026-12-06T22:22:10.708470+00:00
+- Task: upstream issue #3; DONE after local verification.
+- Changed module: harflow-normalizer integration tests; task/project tracking.
+- Verified: four mixed-case sensitive headers on both request/response paths, no raw synthetic secrets in serialized output, header-derived cookies, preserved benign header/cookie attributes and memory/stream parity. Existing production sanitizer unchanged.
+- Checks: cargo fmt --all -- --check; cargo clippy --workspace --all-targets -- -D warnings; cargo test --workspace (60 passed); cargo test -p harflow-security --all-targets; pnpm lint; pnpm typecheck; pnpm test (19 passed); pnpm build.
+- Mutation: deliberate X-API-Key sanitizer bypass failed the new test; restored normalizer suite passed. Independent review: no findings.
+- Known limitation: hosted checks not yet run on the PR; no claim about upstream billing state.
+- Commit/remote sync: pending fork push and upstream PR; no push to upstream main.
+- Next task: maintainer review of issue #3 coverage; existing Phase 5 roadmap remains unchanged.

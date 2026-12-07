@@ -36,3 +36,7 @@
 ## Next Recommended Task
 
 - **`P5-01`**: OpenAPI 3.1 generator (`paths`, `parameters`, `requestBody`, `responses`, `$ref` schemas, `securitySchemes`, diagnostics) (`crates/harflow-openapi`).
+
+## Issue #3 — Header redaction coverage
+
+Added normalizer regression coverage for mixed-case sensitive headers, cookie fallback and in-memory/streaming parity. Existing sanitizer behavior is unchanged. Full local Rust/frontend gates passed; see the issue #3 checkpoint for commands and limitations.

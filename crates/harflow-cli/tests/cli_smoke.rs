@@ -118,6 +118,46 @@ fn malformed_har_exits_3_and_unknown_flag_exits_2() {
     let _ = fs::remove_dir_all(&project_dir);
 }
 
+fn import_invalid_source(contents: Option<&str>) -> std::process::Output {
+    let dir = std::env::temp_dir().join(format!("harflow_cli_bad_source_{}", Uuid::new_v4()));
+    fs::create_dir(&dir).expect("create temporary directory");
+    let source = match contents {
+        Some(contents) => {
+            let path = dir.join("malformed.har");
+            fs::write(&path, contents).expect("write invalid HAR");
+            path
+        }
+        None => dir.join("missing-capture.har"),
+    };
+    let out = Command::new(bin_path())
+        .arg("import")
+        .arg(&source)
+        .arg("--project")
+        .arg(dir.join("project"))
+        .output();
+    fs::remove_dir_all(&dir).expect("remove temporary directory");
+    out.expect("run invalid import")
+}
+
+#[test]
+fn missing_har_reports_the_file_and_exits_3() {
+    let out = import_invalid_source(None);
+    assert_eq!(out.status.code(), Some(3));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("cannot open HAR file"), "stderr: {stderr}");
+    assert!(stderr.contains("missing-capture.har"), "stderr: {stderr}");
+    assert!(out.stdout.is_empty());
+}
+
+#[test]
+fn invalid_har_json_reports_the_syntax_error_and_exits_3() {
+    let out = import_invalid_source(Some(r#"{"log": }"#));
+    assert_eq!(out.status.code(), Some(3));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("malformed HAR JSON"), "stderr: {stderr}");
+    assert!(out.stdout.is_empty());
+}
+
 #[test]
 fn multi_har_and_gzip_import_strict_and_config_validation() {
     let base = std::env::temp_dir().join(format!("harflow_cli_multi_{}", Uuid::new_v4()));

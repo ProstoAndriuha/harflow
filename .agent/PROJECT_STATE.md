@@ -1,7 +1,7 @@
 # HARFlow Project State
 
-**Last Updated**: 2026-11-18T05:02:00+02:00
-**Current Milestone**: Phase 4 — Professional UI (`DONE`) -> Phase 5 — SDK & OpenAPI Generators (`READY`)
+**Last Updated**: 2026-12-12T23:47:00+02:00
+**Current Milestone**: Phase 5 — SDK & OpenAPI Generators (`DONE`, `v0.2.0`) -> Phase 6 — Mock Replay & Validation (`READY`)
 **Repository**: `https://github.com/ProstoAndriuha/harflow` (`origin/main`)
 
 ## Phase Summary
@@ -11,7 +11,7 @@
 - **Phase 2 (Traffic Intelligence)**: `DONE` (Checkpoint `CP-003`, commit `5202805` / `4d902f9`, pushed to `origin/main`)
 - **Phase 3 (Dependency Engine & Session Intelligence)**: `DONE` (Checkpoint `CP-004`, baseline commit `8111785` / `9037376`, synced to `origin/main`)
 - **Phase 4 (Professional UI)**: `DONE` (Checkpoint `CP-005`, baseline commit `e4bf2f1`, synced to `origin/main`)
-- **Phase 5 (SDK & OpenAPI Generators)**: `READY` (`P5-01`..`P5-06` planned in `.agent/TASKS.md`)
+- **Phase 5 (SDK & OpenAPI Generators)**: `DONE` (Checkpoint `CP-006`, release `v0.2.0`)
 - **Phases 6–8**: `TODO` (Mock Replay, Tauri Desktop, Optional Sanitized AI)
 
 ## Verified Baseline & Capabilities
@@ -35,7 +35,7 @@
 
 ## Next Recommended Task
 
-- **`P5-01`**: OpenAPI 3.1 generator (`paths`, `parameters`, `requestBody`, `responses`, `$ref` schemas, `securitySchemes`, diagnostics) (`crates/harflow-openapi`).
+- **`P6-01`**: Mock Replay server, Validation Center, and Golden SDK tests (`crates/harflow-replay`).
 
 ## Issue #3 — Header redaction coverage
 

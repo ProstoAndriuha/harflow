@@ -8,6 +8,7 @@ import { DashboardPage } from '../pages/DashboardPage.js';
 import { DependencyGraphPage } from '../pages/DependencyGraphPage.js';
 import { EndpointsSchemasPage } from '../pages/EndpointsSchemasPage.js';
 import { SessionsComparisonPage } from '../pages/SessionsComparisonPage.js';
+import { SdkStudioPage } from '../pages/SdkStudioPage.js';
 import { SettingsPage } from '../pages/SettingsPage.js';
 import { TrafficExplorerPage } from '../pages/TrafficExplorerPage.js';
 import { createApplicationAdapter } from '../services/applicationAdapter.js';
@@ -19,6 +20,7 @@ const ORDERED_TABS: readonly ActiveTab[] = [
   'endpoints',
   'dependencies',
   'sessions',
+  'sdk',
   'settings',
 ] as const;
 
@@ -49,6 +51,7 @@ export function App({ adapter: providedAdapter }: AppProps) {
     undo,
     redo,
     exportArtifact,
+    previewSdk,
   } = useHarflowStore(adapter);
 
   const [activeTab, setActiveTab] = useState<ActiveTab>('dashboard');
@@ -97,7 +100,7 @@ export function App({ adapter: providedAdapter }: AppProps) {
       } else if ((mod && key === 'y') || (mod && e.shiftKey && key === 'z')) {
         e.preventDefault();
         void redo();
-      } else if (e.altKey && ['1', '2', '3', '4', '5', '6'].includes(e.key)) {
+      } else if (e.altKey && ['1', '2', '3', '4', '5', '6', '7'].includes(e.key)) {
         const idx = Number(e.key) - 1;
         const tab = ORDERED_TABS[idx];
         if (tab) {
@@ -155,10 +158,17 @@ export function App({ adapter: providedAdapter }: AppProps) {
         action: () => setActiveTab('sessions'),
       },
       {
+        id: 'nav-sdk',
+        group: 'Navigation',
+        label: t.nav.sdk,
+        shortcut: 'Alt+6',
+        action: () => setActiveTab('sdk'),
+      },
+      {
         id: 'nav-settings',
         group: 'Navigation',
         label: t.nav.settings,
-        shortcut: 'Alt+6',
+        shortcut: 'Alt+7',
         action: () => setActiveTab('settings'),
       },
       {
@@ -320,6 +330,15 @@ export function App({ adapter: providedAdapter }: AppProps) {
               sources={state.model?.sources ?? []}
               lifecycle={state.sessionLifecycle}
               comparison={state.sessionComparison}
+            />
+          ) : null}
+
+          {activeTab === 'sdk' ? (
+            <SdkStudioPage
+              endpointCount={state.model?.endpoints.length ?? 0}
+              schemaCount={state.model?.schemas.length ?? 0}
+              onPreviewSdk={previewSdk}
+              onExportArtifact={(format) => exportArtifact(format, state.graphKind)}
             />
           ) : null}
 

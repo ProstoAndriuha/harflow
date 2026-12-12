@@ -24,6 +24,11 @@ import {
 } from '../features/graphBuilder.js';
 import { parseAndSanitizeHarClientSide } from '../features/harImport.js';
 import {
+  generateClientSdkFiles,
+  renderClientHtmlReport,
+  renderClientOpenApiYaml,
+} from '../features/sdkGenerator.js';
+import {
   DEFAULT_CLEANER_CONFIG,
   analyzeSessions,
   applyCleanerPatch,
@@ -743,8 +748,14 @@ export class InMemoryApplicationAdapter implements ApplicationAdapter {
         return buildClientGraph(this.state.model, this.state.entries, kind);
       }
       case 'sdk.generate':
-      case 'sdk.preview':
-        return { files: [] };
+      case 'sdk.preview': {
+        const p = payload as CommandPayloads['sdk.preview'];
+        const files = generateClientSdkFiles(this.state.model, p.target);
+        for (const file of files) {
+          assertNoSecretLeakage(file.content);
+        }
+        return { files };
+      }
       case 'validation.mock':
         return {
           totalChecks: this.state.model.endpoints.length,
@@ -760,6 +771,9 @@ export class InMemoryApplicationAdapter implements ApplicationAdapter {
         if (p.format === 'openapi_json') {
           filename = 'openapi.json';
           content = buildClientOpenApiJson(this.state.model);
+        } else if (p.format === 'openapi_yaml') {
+          filename = 'openapi.yaml';
+          content = renderClientOpenApiYaml(buildClientOpenApiJson(this.state.model));
         } else if (p.format === 'markdown_report') {
           filename = 'analysis-report.md';
           content = [
@@ -768,6 +782,9 @@ export class InMemoryApplicationAdapter implements ApplicationAdapter {
             `- Dependencies: ${this.state.model.dependencies.length}`,
             `- Auth flows: ${this.state.model.authFlows.length}`,
           ].join('\n');
+        } else if (p.format === 'html_report') {
+          filename = 'analysis-report.html';
+          content = renderClientHtmlReport(this.state.model);
         } else if (p.format === 'graph_json') {
           filename = `graph-${kind}.json`;
           content = JSON.stringify(

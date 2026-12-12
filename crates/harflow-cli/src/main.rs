@@ -9,10 +9,12 @@ use harflow_generator::{generate_sdk_preview, SdkTarget};
 use harflow_graph::GraphKind;
 use harflow_har::ImportLimits;
 use harflow_model::ConfirmationStatus;
-use harflow_openapi::build_openapi_document;
 use harflow_project::ProjectWorkspace;
 use harflow_replay::{validate_replay_policy, ReplayConfig, ReplayMode, ValidationReport};
-use harflow_report::{build_report, render_markdown_report};
+use harflow_report::{
+    build_report, build_verified_zip, export_artifact, render_markdown_report, ExportArtifactKind,
+    ExportPayload,
+};
 use serde::Deserialize;
 use serde_json::json;
 
@@ -222,11 +224,32 @@ struct GenerateArgs {
     project: PathBuf,
     #[arg(long, value_enum, default_value_t = SdkLang::Python)]
     lang: SdkLang,
+    #[arg(
+        long,
+        help = "Also write a secret-verified ZIP archive of the generated SDK"
+    )]
+    zip: bool,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
 enum ExportFormat {
     Openapi,
+    #[value(name = "openapi-yaml", alias = "openapi_yaml")]
+    OpenapiYaml,
+    #[value(name = "markdown-report", alias = "markdown_report")]
+    MarkdownReport,
+    #[value(name = "html-report", alias = "html_report")]
+    HtmlReport,
+    #[value(name = "graph-json", alias = "graph_json")]
+    GraphJson,
+    #[value(name = "graph-svg", alias = "graph_svg")]
+    GraphSvg,
+    #[value(name = "python-sdk-zip", alias = "python_sdk_zip")]
+    PythonSdkZip,
+    #[value(name = "typescript-sdk-zip", alias = "typescript_sdk_zip")]
+    TypeScriptSdkZip,
+    #[value(name = "bundle-zip", alias = "bundle_zip")]
+    BundleZip,
 }
 
 #[derive(Debug, Args)]
@@ -234,6 +257,8 @@ struct ExportArgs {
     project: PathBuf,
     #[arg(long, value_enum, default_value_t = ExportFormat::Openapi)]
     format: ExportFormat,
+    #[arg(long, value_enum, default_value_t = CliGraphKind::Endpoint)]
+    graph_kind: CliGraphKind,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -684,9 +709,24 @@ fn cmd_generate(cli: &Cli, args: &GenerateArgs) -> Result<(), HarflowError> {
     };
     let bundle = generate_sdk_preview(&ws.model, target)?;
 
+    let mut zip_written: Option<String> = None;
     if let Some(out_dir) = &cli.output {
         for file in &bundle.files {
             write_output_file(out_dir, &file.path, &file.content)?;
+        }
+        if args.zip {
+            let files_map: std::collections::BTreeMap<String, String> = bundle
+                .files
+                .iter()
+                .map(|f| (f.path.clone(), f.content.clone()))
+                .collect();
+            let zip_bytes = build_verified_zip(&files_map)?;
+            let zip_name = match target {
+                SdkTarget::PythonHttpx => "harflow-python-sdk.zip",
+                SdkTarget::TypeScriptFetch => "harflow-typescript-sdk.zip",
+            };
+            write_output_bytes(out_dir, zip_name, &zip_bytes)?;
+            zip_written = Some(zip_name.to_string());
         }
     }
 
@@ -696,6 +736,8 @@ fn cmd_generate(cli: &Cli, args: &GenerateArgs) -> Result<(), HarflowError> {
             serde_json::to_string_pretty(&bundle)
                 .map_err(|e| HarflowError::Storage(e.to_string()))?
         );
+    } else if let Some(zip_name) = zip_written {
+        println!("Generated {} SDK files (+ {zip_name})", bundle.files.len());
     } else {
         println!("Generated {} SDK files", bundle.files.len());
     }
@@ -704,15 +746,52 @@ fn cmd_generate(cli: &Cli, args: &GenerateArgs) -> Result<(), HarflowError> {
 
 fn cmd_export(cli: &Cli, args: &ExportArgs) -> Result<(), HarflowError> {
     let ws = ProjectWorkspace::open(&args.project)?;
-    let _ = args.format;
-    let doc = build_openapi_document(&ws.model);
-    let rendered =
-        serde_json::to_string_pretty(&doc).map_err(|e| HarflowError::Storage(e.to_string()))?;
+    let kind = match args.format {
+        ExportFormat::Openapi => ExportArtifactKind::OpenApiJson,
+        ExportFormat::OpenapiYaml => ExportArtifactKind::OpenApiYaml,
+        ExportFormat::MarkdownReport => ExportArtifactKind::MarkdownReport,
+        ExportFormat::HtmlReport => ExportArtifactKind::HtmlReport,
+        ExportFormat::GraphJson => ExportArtifactKind::GraphJson,
+        ExportFormat::GraphSvg => ExportArtifactKind::GraphSvg,
+        ExportFormat::PythonSdkZip => ExportArtifactKind::PythonSdkZip,
+        ExportFormat::TypeScriptSdkZip => ExportArtifactKind::TypeScriptSdkZip,
+        ExportFormat::BundleZip => ExportArtifactKind::ProjectBundleZip,
+    };
+    let exported = export_artifact(&ws.model, kind, args.graph_kind.into())?;
 
-    if let Some(out_dir) = &cli.output {
-        write_output_file(out_dir, "openapi.json", &rendered)?;
+    match &exported.payload {
+        ExportPayload::Text(rendered) => {
+            if let Some(out_dir) = &cli.output {
+                write_output_file(out_dir, &exported.filename, rendered)?;
+            }
+            println!("{rendered}");
+        }
+        ExportPayload::Binary(bytes) => {
+            let out_dir = cli.output.as_deref().unwrap_or_else(|| Path::new("."));
+            write_output_bytes(out_dir, &exported.filename, bytes)?;
+            if cli.json {
+                let summary = json!({
+                    "filename": exported.filename,
+                    "mimeType": exported.mime_type,
+                    "bytes": bytes.len(),
+                    "entryCount": exported.entry_count,
+                });
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&summary)
+                        .map_err(|e| HarflowError::Storage(e.to_string()))?
+                );
+            } else {
+                println!(
+                    "Exported {} ({} entries, {} bytes) to {}",
+                    exported.filename,
+                    exported.entry_count,
+                    bytes.len(),
+                    out_dir.display()
+                );
+            }
+        }
     }
-    println!("{rendered}");
     Ok(())
 }
 
@@ -780,10 +859,18 @@ fn write_output_file(
     relative_path: &str,
     content: &str,
 ) -> Result<(), HarflowError> {
+    write_output_bytes(out_dir, relative_path, content.as_bytes())
+}
+
+fn write_output_bytes(
+    out_dir: &Path,
+    relative_path: &str,
+    bytes: &[u8],
+) -> Result<(), HarflowError> {
     let target = out_dir.join(relative_path);
     if let Some(parent) = target.parent() {
         fs::create_dir_all(parent)?;
     }
-    fs::write(target, content)?;
+    fs::write(target, bytes)?;
     Ok(())
 }

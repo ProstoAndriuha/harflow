@@ -6,6 +6,12 @@ license.workspace = true
 
 [dependencies]
 chrono = { workspace = true }
+flate2 = { workspace = true }
 harflow-core = { path = "../harflow-core" }
+harflow-generator = { path = "../harflow-generator" }
+harflow-graph = { path = "../harflow-graph" }
 harflow-model = { path = "../harflow-model" }
+harflow-openapi = { path = "../harflow-openapi" }
+harflow-security = { path = "../harflow-security" }
 serde = { workspace = true }
+serde_json = { workspace = true }

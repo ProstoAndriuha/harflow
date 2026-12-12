@@ -13,6 +13,7 @@ export const en = {
     endpoints: 'Endpoints & Schemas',
     dependencies: 'Dependency Graph',
     sessions: 'Sessions & Diff',
+    sdk: 'SDK & Export',
     settings: 'Settings',
   },
   dashboard: {
@@ -217,6 +218,17 @@ export const en = {
     noAuthDiff: 'Authentication schemes are consistent across sessions.',
     schemaDriftTitle: 'Cross-Session Schema Drift',
     noSchemaDrift: 'No schema drift detected across compared sessions.',
+  },
+  sdk: {
+    title: 'SDK & Export Studio',
+    pythonTarget: 'Python (httpx + Pydantic v2)',
+    typescriptTarget: 'TypeScript (fetch + AbortSignal)',
+    secretGateBadge: 'Secret-Free Verified',
+    schemasLabel: 'Schemas',
+    fileTreeLabel: 'Generated SDK Files',
+    emptyPreview: 'Select a generated file to preview its source code.',
+    exportCenterTitle: 'Export Center (Mandatory Secret Gate)',
+    exportedPrefix: 'Exported & verified',
   },
   palette: {
     title: 'Command Palette',

@@ -259,7 +259,7 @@ dependencies = [
 
 [[package]]
 name = "harflow-ai"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "harflow-core",
  "harflow-model",
@@ -269,7 +269,7 @@ dependencies = [
 
 [[package]]
 name = "harflow-classifier"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "harflow-normalizer",
  "serde",
@@ -277,7 +277,7 @@ dependencies = [
 
 [[package]]
 name = "harflow-cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "clap",
  "flate2",
@@ -297,7 +297,7 @@ dependencies = [
 
 [[package]]
 name = "harflow-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "thiserror",
@@ -305,7 +305,7 @@ dependencies = [
 
 [[package]]
 name = "harflow-dependencies"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64",
  "chrono",
@@ -320,7 +320,7 @@ dependencies = [
 
 [[package]]
 name = "harflow-endpoints"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "harflow-classifier",
  "harflow-har",
@@ -331,7 +331,7 @@ dependencies = [
 
 [[package]]
 name = "harflow-generator"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "harflow-core",
  "harflow-model",
@@ -341,7 +341,7 @@ dependencies = [
 
 [[package]]
 name = "harflow-graph"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "harflow-core",
  "harflow-model",
@@ -351,7 +351,7 @@ dependencies = [
 
 [[package]]
 name = "harflow-har"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "flate2",
  "harflow-core",
@@ -361,7 +361,7 @@ dependencies = [
 
 [[package]]
 name = "harflow-model"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chrono",
  "harflow-core",
@@ -371,7 +371,7 @@ dependencies = [
 
 [[package]]
 name = "harflow-normalizer"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64",
  "harflow-core",
@@ -383,16 +383,18 @@ dependencies = [
 
 [[package]]
 name = "harflow-openapi"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
+ "harflow-core",
  "harflow-model",
+ "harflow-security",
  "serde",
  "serde_json",
 ]
 
 [[package]]
 name = "harflow-project"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chrono",
  "harflow-classifier",
@@ -413,7 +415,7 @@ dependencies = [
 
 [[package]]
 name = "harflow-replay"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "harflow-core",
  "serde",
@@ -421,17 +423,23 @@ dependencies = [
 
 [[package]]
 name = "harflow-report"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chrono",
+ "flate2",
  "harflow-core",
+ "harflow-generator",
+ "harflow-graph",
  "harflow-model",
+ "harflow-openapi",
+ "harflow-security",
  "serde",
+ "serde_json",
 ]
 
 [[package]]
 name = "harflow-schema"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "harflow-model",
  "harflow-normalizer",
@@ -441,7 +449,7 @@ dependencies = [
 
 [[package]]
 name = "harflow-security"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64",
  "serde_json",
@@ -449,7 +457,7 @@ dependencies = [
 
 [[package]]
 name = "harflow-sessions"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "harflow-dependencies",
  "harflow-endpoints",

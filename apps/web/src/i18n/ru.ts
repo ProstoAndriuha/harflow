@@ -15,6 +15,7 @@ export const ru: TranslationDict = {
     endpoints: 'Эндпоинты и схемы',
     dependencies: 'Граф зависимостей',
     sessions: 'Сессии и дифф',
+    sdk: 'SDK и экспорт',
     settings: 'Настройки',
   },
   dashboard: {
@@ -219,6 +220,17 @@ export const ru: TranslationDict = {
     noAuthDiff: 'Схемы авторизации совпадают во всех сессиях.',
     schemaDriftTitle: 'Дрейф схем между сессиями',
     noSchemaDrift: 'Расхождения схем между сессиями не обнаружены.',
+  },
+  sdk: {
+    title: 'Студия SDK и экспорта',
+    pythonTarget: 'Python (httpx + Pydantic v2)',
+    typescriptTarget: 'TypeScript (fetch + AbortSignal)',
+    secretGateBadge: 'Проверено на утечку секретов',
+    schemasLabel: 'Схем',
+    fileTreeLabel: 'Сгенерированные файлы SDK',
+    emptyPreview: 'Выберите сгенерированный файл для предпросмотра.',
+    exportCenterTitle: 'Центр экспорта (обязательная проверка секретов)',
+    exportedPrefix: 'Экспортировано и проверено',
   },
   palette: {
     title: 'Палитра команд',

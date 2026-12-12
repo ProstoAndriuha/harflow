@@ -6,6 +6,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-12
+
+### Added
+
+- Phase 5 (SDK & OpenAPI 3.1 Generators + Export Manager):
+  - Full OpenAPI 3.1.0 generator (`harflow-openapi`) emitting `servers`, `tags`, `paths`, `parameters`, `$ref` `requestBody`/`responses`, recursive `components.schemas` (nullable type arrays, `anyOf`, `enum`, nested objects/arrays), `components.securitySchemes`, missing-info diagnostics, and deterministic JSON + YAML rendering with mandatory secret scanning.
+  - Typed Python async SDK generator (`harflow-generator`, `SdkTarget::PythonHttpx`) emitting `pyproject.toml`, `README.md`, `harflow_sdk/{__init__,auth,errors,models,pagination,client}.py`, and `tests/test_client.py` (`httpx.AsyncClient` + Pydantic v2 + retries + cursor/page/offset pagination + runtime-only `AuthProvider`). Verified with `ruff`, `mypy`, and `pytest`.
+  - Typed TypeScript async SDK generator (`harflow-generator`, `SdkTarget::TypeScriptFetch`) emitting `package.json`, `tsconfig.json`, `README.md`, `src/{index,auth,errors,models,client}.ts`, and `tests/client.test.ts` (zero runtime dependencies, native `fetch`, `AbortSignal`, configurable timeout & retries). Verified with `tsc --noEmit` and `node --test`.
+  - Export Manager (`harflow-report` + `harflow-cli`) with pure-Rust Deflate PKZIP bundler, HTML report, standalone Graph SVG, OpenAPI YAML/JSON, SDK ZIPs, and full Project Bundle ZIP — all gated by a mandatory final secret-leakage scan (`ExitCode::SecurityViolation`).
+  - Web SDK & Export Studio (`apps/web`, `SdkStudioPage.tsx`) wired into `sdk.preview`, `sdk.generate`, and `export.create` with live file tree preview, EN/RU localization, and `Alt+6` shortcut.
+  - 100-endpoint Python + TypeScript SDK generation benchmark (`phase5_bench`) verifying `< 2s` budget.
+
 ### Fixed
 
 - Real-world multi-site verification fixes (`DummyJSON`, `Hacker News`, `PokéAPI`):

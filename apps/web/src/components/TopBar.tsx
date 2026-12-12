@@ -31,6 +31,7 @@ export function TopBar({
     { id: 'endpoints', label: t.nav.endpoints },
     { id: 'dependencies', label: t.nav.dependencies },
     { id: 'sessions', label: t.nav.sessions },
+    { id: 'sdk', label: t.nav.sdk },
     { id: 'settings', label: t.nav.settings },
   ];
 

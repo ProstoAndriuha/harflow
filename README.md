@@ -1,5 +1,10 @@
 # HARFlow
 
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](./LICENSE)
+[![Rust](https://img.shields.io/badge/rust-1.100%2B-orange.svg)](./rust-toolchain.toml)
+[![OpenAPI](https://img.shields.io/badge/OpenAPI-3.1.0-6BA539.svg)](./crates/harflow-openapi)
+[![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](./CONTRIBUTING.md)
+
 **Local-first HTTP traffic analyzer, API structure reconstructor, evidence-backed dependency graph builder, and typed async SDK generator.**
 
 HARFlow analyzes recorded HAR 1.2 network captures offline, strips and redacts sensitive credentials before storage, discovers logical REST API endpoints and schemas, detects request-to-request dependencies with explicit evidence, and emits typed Python (`httpx`) / TypeScript (`fetch`) SDK clients and OpenAPI 3.1 specifications.
@@ -63,6 +68,10 @@ cargo run -p harflow-cli -- import fixtures/har-valid/minimal-rest.har.json --pr
 cargo run -p harflow-cli -- analyze ./tmp-demo
 cargo run -p harflow-cli -- endpoints ./tmp-demo --json
 cargo run -p harflow-cli -- graph ./tmp-demo --format json
+cargo run -p harflow-cli -- generate ./tmp-demo --lang python --zip --output ./out/py-sdk
+cargo run -p harflow-cli -- generate ./tmp-demo --lang typescript --zip --output ./out/ts-sdk
+cargo run -p harflow-cli -- export ./tmp-demo --format openapi-yaml --output ./out
+cargo run -p harflow-cli -- export ./tmp-demo --format bundle-zip --output ./out
 cargo run -p harflow-cli -- report ./tmp-demo --format markdown
 ```
 
@@ -95,13 +104,13 @@ pnpm build
 
 ## Development Roadmap
 
-- **Phase 0 — Foundation**: Monorepo, Rust workspace, React UI, schemas, CI, `.agent/` governance *(Current)*
-- **Phase 1 — Import & Normalization**: Streaming HAR 1.2 parser, secret sanitizer, normalizer, SQLite/JSON project store
-- **Phase 2 — Traffic Intelligence**: Traffic cleaner, endpoint discovery, schema inference
-- **Phase 3 — Dependency Engine**: Evidence-backed dependency graph, confidence calibration, multi-HAR comparison
-- **Phase 4 — Professional UI**: Dashboard, virtualized Traffic Explorer, interactive React Flow graph, inspector
-- **Phase 5 — Generators**: Python `httpx` async SDK, TypeScript `fetch` SDK, OpenAPI 3.1, ZIP export
-- **Phase 6 — Validation**: Mock replay harness, golden tests, validation reports
+- **Phase 0 — Foundation**: Monorepo, Rust workspace, React UI, schemas, CI, `.agent/` governance *(Done)*
+- **Phase 1 — Import & Normalization**: Streaming HAR 1.2 parser, secret sanitizer, normalizer, SQLite/JSON project store *(Done)*
+- **Phase 2 — Traffic Intelligence**: Traffic cleaner, endpoint discovery, schema inference *(Done)*
+- **Phase 3 — Dependency Engine**: Evidence-backed dependency graph, confidence calibration, multi-HAR comparison *(Done)*
+- **Phase 4 — Professional UI**: Dashboard, virtualized Traffic Explorer, interactive React Flow graph, inspector *(Done)*
+- **Phase 5 — Generators**: OpenAPI 3.1 JSON/YAML, Python `httpx` + Pydantic v2 SDK, TypeScript `fetch` SDK, ZIP/HTML/SVG Export Manager, Web SDK Studio *(Done — v0.2.0)*
+- **Phase 6 — Validation**: Mock replay harness, golden tests, validation reports *(Next)*
 - **Phase 7 — Desktop Release**: Tauri 2 desktop builds, installers, security audit
 - **Phase 8 — Advanced Features**: Optional sanitized-context AI assistant, advanced session intelligence
 

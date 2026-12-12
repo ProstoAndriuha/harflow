@@ -173,3 +173,20 @@
 - Known limitation: hosted checks not yet run on the PR; no claim about upstream billing state.
 - Commit/remote sync: pending fork push and upstream PR; no push to upstream main.
 - Next task: maintainer review of issue #3 coverage; existing Phase 5 roadmap remains unchanged.
+
+
+---
+
+## Checkpoint `CP-006` — Phase 5: SDK & OpenAPI 3.1 Generators (`v0.2.0`)
+
+- **Timestamp:** `2026-12-12T23:47:00+02:00`
+- **Tasks Completed:** `P5-01`, `P5-02`, `P5-03`, `P5-04`, `P5-05`, `P5-06`
+- **Changed Modules:** `crates/harflow-openapi`, `crates/harflow-generator`, `crates/harflow-report`, `crates/harflow-cli`, `packages/shared-types`, `apps/web`
+- **Verified Functionality:**
+  - OpenAPI 3.1.0 JSON & YAML generation with `$ref` schemas, `securitySchemes`, and diagnostics.
+  - Python async SDK (`httpx` + Pydantic v2) verified with `ruff check .`, `mypy harflow_sdk`, and `pytest` (`3/3` passed).
+  - TypeScript async SDK (`fetch` + `AbortSignal` + retries/timeout) verified with `tsc --noEmit`, `tsc`, and `node --experimental-strip-types --test` (`2/2` passed).
+  - Export Manager pure-Rust Deflate ZIP bundler + HTML report + Graph SVG + mandatory final secret-leakage gate.
+  - Web SDK & Export Studio (`SdkStudioPage`) with EN/RU i18n parity and Vitest coverage.
+  - 100-endpoint Python + TypeScript SDK generation benchmark (`phase5_bench`) well under `< 2s` budget.
+- **Recommended Next Task:** `P6-01` (Mock Replay server & Validation Center).

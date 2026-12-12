@@ -42,7 +42,13 @@ export interface CommandPayloads {
   'validation.mock': { projectId: string };
   'export.create': {
     projectId: string;
-    format: 'openapi_json' | 'markdown_report' | 'graph_json' | 'graph_svg';
+    format:
+      | 'openapi_json'
+      | 'openapi_yaml'
+      | 'markdown_report'
+      | 'html_report'
+      | 'graph_json'
+      | 'graph_svg';
     graphKind?: GraphKind;
   };
 }

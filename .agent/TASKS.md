@@ -73,16 +73,16 @@ Priorities: `P0` (Critical) | `P1` (Core) | `P2` (Important) | `P3` (Enhancement
 
 ---
 
-## Active Epic: Phase 5 — SDK & OpenAPI Generators (Ready)
+## Active Epic: Phase 5 — SDK & OpenAPI Generators (Done — v0.2.0)
 
 | ID | Priority | Task | Depends On | Status | Acceptance Criteria |
 | -- | -------- | ---- | ---------- | ------ | ------------------- |
-| `P5-01` | P1 | OpenAPI 3.1 generator (`paths`, `parameters`, `requestBody`, `responses`, `$ref` schemas, `securitySchemes`, diagnostics) (`crates/harflow-openapi`) | `P4-06` | TODO | Emits validated OpenAPI 3.1 JSON/YAML with deterministic operation IDs, `$ref` components & explicit missing-info warnings |
-| `P5-02` | P1 | Python async `httpx` + Pydantic v2 SDK generator (`crates/harflow-generator`) | `P5-01` | TODO | Generates `client.py`, `models.py`, `auth.py`, `pagination.py`, `errors.py`, `pyproject.toml`, tests & `README.md` with zero embedded secrets |
-| `P5-03` | P1 | TypeScript `fetch` async SDK generator (`crates/harflow-generator`) | `P5-01` | TODO | Generates `client.ts`, `models.ts`, `auth.ts`, `errors.ts`, `AbortSignal` support, `package.json`, `tsconfig.json`, tests & `README.md` |
-| `P5-04` | P1 | Export Manager ZIP & bundle exporter with mandatory final secret-leakage gate (`crates/harflow-report`, `crates/harflow-project`, `crates/harflow-cli`) | `P5-02`, `P5-03` | TODO | Exports SDK ZIP, OpenAPI JSON/YAML, Graph SVG/JSON, Markdown/HTML report & Project Bundle after running final secret scan |
-| `P5-05` | P2 | Web SDK Studio & Export preview wiring (`apps/web`, `packages/shared-types`) | `P5-04` | TODO | Connects `sdk.preview` / `sdk.generate` / `export.create` UI studio panel with generated file tree preview & download |
-| `P5-06` | P1 | Generated Python (`ruff`/`mypy`/`pytest`) & TypeScript (`tsc`/`vitest`) verification suite, `< 2s` 100-endpoint generation benchmark & Checkpoint `CP-006` | `P5-05` | TODO | Generated SDKs pass target-language checks, 100-endpoint generation meets `< 2s` budget & `CP-006` synced to `origin/main` |
+| `P5-01` | P1 | OpenAPI 3.1 generator (`paths`, `parameters`, `requestBody`, `responses`, `$ref` schemas, `securitySchemes`, diagnostics) (`crates/harflow-openapi`) | `P4-06` | DONE | Emits validated OpenAPI 3.1 JSON/YAML with deterministic operation IDs, `$ref` components & explicit missing-info warnings |
+| `P5-02` | P1 | Python async `httpx` + Pydantic v2 SDK generator (`crates/harflow-generator`) | `P5-01` | DONE | Generates `client.py`, `models.py`, `auth.py`, `pagination.py`, `errors.py`, `pyproject.toml`, tests & `README.md` with zero embedded secrets |
+| `P5-03` | P1 | TypeScript `fetch` async SDK generator (`crates/harflow-generator`) | `P5-01` | DONE | Generates `client.ts`, `models.ts`, `auth.ts`, `errors.ts`, `AbortSignal` support, `package.json`, `tsconfig.json`, tests & `README.md` |
+| `P5-04` | P1 | Export Manager ZIP & bundle exporter with mandatory final secret-leakage gate (`crates/harflow-report`, `crates/harflow-project`, `crates/harflow-cli`) | `P5-02`, `P5-03` | DONE | Exports SDK ZIP, OpenAPI JSON/YAML, Graph SVG/JSON, Markdown/HTML report & Project Bundle after running final secret scan |
+| `P5-05` | P2 | Web SDK Studio & Export preview wiring (`apps/web`, `packages/shared-types`) | `P5-04` | DONE | Connects `sdk.preview` / `sdk.generate` / `export.create` UI studio panel with generated file tree preview & download |
+| `P5-06` | P1 | Generated Python (`ruff`/`mypy`/`pytest`) & TypeScript (`tsc`/`node:test`) verification suite, `< 2s` 100-endpoint generation benchmark & Checkpoint `CP-006` | `P5-05` | DONE | Generated SDKs pass target-language checks, 100-endpoint generation meets `< 2s` budget & `CP-006` synced to `origin/main` |
 
 ---
 

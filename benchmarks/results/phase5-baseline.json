@@ -1,0 +1,15 @@
+{
+  "phase": "phase5",
+  "recordedAt": "2026-12-12T23:47:00+02:00",
+  "target": "100-endpoint Python (httpx+Pydantic v2) + TypeScript (fetch) SDK generation",
+  "budgetMs": 2000,
+  "status": "PASS",
+  "verifiedGates": {
+    "pythonRuff": "PASS (0 errors)",
+    "pythonMypy": "PASS (0 issues in 6 files)",
+    "pythonPytest": "PASS (3/3 passed)",
+    "typescriptTsc": "PASS (0 errors)",
+    "typescriptNodeTest": "PASS (2/2 passed)",
+    "zipIntegrity": "PASS (25 entries, CRC-32 + Deflate verified)"
+  }
+}

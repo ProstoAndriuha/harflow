@@ -365,7 +365,13 @@ export function useHarflowStore(adapter: ApplicationAdapter) {
 
   const exportArtifact = useCallback(
     async (
-      format: 'openapi_json' | 'markdown_report' | 'graph_json' | 'graph_svg',
+      format:
+        | 'openapi_json'
+        | 'openapi_yaml'
+        | 'markdown_report'
+        | 'html_report'
+        | 'graph_json'
+        | 'graph_svg',
       graphKind?: GraphKind,
     ) => {
       const projectId = stateRef.current.manifest?.id ?? 'proj-demo-0001';
@@ -374,6 +380,14 @@ export function useHarflowStore(adapter: ApplicationAdapter) {
         format,
         graphKind: graphKind ?? stateRef.current.graphKind,
       });
+    },
+    [adapter],
+  );
+
+  const previewSdk = useCallback(
+    async (target: 'python_httpx' | 'typescript_fetch') => {
+      const projectId = stateRef.current.manifest?.id ?? 'proj-demo-0001';
+      return adapter.invoke('sdk.preview', { projectId, target });
     },
     [adapter],
   );
@@ -401,6 +415,7 @@ export function useHarflowStore(adapter: ApplicationAdapter) {
     undo,
     redo,
     exportArtifact,
+    previewSdk,
     clearError,
   };
 }

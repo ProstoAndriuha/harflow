@@ -25,6 +25,7 @@ export type ActiveTab =
   | 'endpoints'
   | 'dependencies'
   | 'sessions'
+  | 'sdk'
   | 'settings';
 
 export type ThemeMode = 'dark' | 'light';

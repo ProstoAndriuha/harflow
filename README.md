@@ -110,7 +110,7 @@ pnpm build
 - **Phase 3 — Dependency Engine**: Evidence-backed dependency graph, confidence calibration, multi-HAR comparison *(Done)*
 - **Phase 4 — Professional UI**: Dashboard, virtualized Traffic Explorer, interactive React Flow graph, inspector *(Done)*
 - **Phase 5 — Generators**: OpenAPI 3.1 JSON/YAML, Python `httpx` + Pydantic v2 SDK, TypeScript `fetch` SDK, ZIP/HTML/SVG Export Manager, Web SDK Studio *(Done — v0.2.0)*
-- **Phase 6 — Autonomous Discovery & WebSockets (`v0.3.0`)**: Zero-browser sandboxed JS/DOM micro-runtime (`harflow-runtime`) for real dynamic REST & WebSocket discovery without Chromium, static JS fallback (`harflow scan --no-browser`), Active Browser Auto-Explorer (`harflow capture --explore` + CDP attach), WebSocket (`ws://`/`wss://`) schema inference, General Preview (`harflow preview`), and RUM/CDN telemetry cleaner rules *(Next)*
+- **Phase 6 — Autonomous Discovery, Privacy-First Inspector & WebSockets (`v0.3.0`)**: Built-in privacy-first live traffic inspector & local capture (pre-storage secret redaction, tracker/telemetry flagging), zero-browser sandboxed JS/DOM micro-runtime (`harflow-runtime`) for real dynamic REST & WebSocket discovery without Chromium, Active Browser Auto-Explorer (`harflow capture --explore` + CDP attach), WebSocket (`ws://`/`wss://`) schema inference, and General Preview (`harflow preview`) *(Next)*
 - **Phase 7 — Validation & Desktop Release**: Mock replay harness (`harflow mock`), golden tests, Tauri 2 desktop builds, installers, security audit
 - **Phase 8 — Advanced Features**: Optional sanitized-context AI assistant, advanced session intelligence
 

@@ -89,11 +89,12 @@ Priorities: `P0` (Critical) | `P1` (Core) | `P2` (Important) | `P3` (Enhancement
 ## Future Epics (Phases 6–8)
 
 - `P6-00`: Zero-browser sandboxed JS/DOM micro-runtime (`harflow-runtime`) for real dynamic REST & WebSocket discovery without Chromium (issue #24)
-- `P6-01`: Browserless static API & WebSocket fallback scanner (`harflow scan <url> --no-browser`, issue #19)
-- `P6-02`: Active Browser Auto-Explorer clicking buttons/tabs/branches + CDP attach (`harflow capture <url> --explore`, issue #20)
-- `P6-03`: WebSocket (`ws://`/`wss://`) `_webSocketMessages` parsing & message schema inference (issue #21)
-- `P6-04`: Unified General Preview (`harflow preview` + Web Studio overview, issue #22)
-- `P6-05`: Smart Traffic Cleaner RUM/CDN/telemetry rules (`/_mon/*`, `/cdn-cgi/*`, Datadog, Sentry, issue #23)
+- `P6-01`: Built-in privacy-first live traffic inspector & local capture engine with pre-storage redaction (issue #25)
+- `P6-02`: Browserless static API & WebSocket fallback scanner (`harflow scan <url> --no-browser`, issue #19)
+- `P6-03`: Active Browser Auto-Explorer clicking buttons/tabs/branches + CDP attach (`harflow capture <url> --explore`, issue #20)
+- `P6-04`: WebSocket (`ws://`/`wss://`) `_webSocketMessages` parsing & message schema inference (issue #21)
+- `P6-05`: Unified General Preview (`harflow preview` + Web Studio overview, issue #22)
+- `P6-06`: Smart Traffic Cleaner RUM/CDN/telemetry rules (`/_mon/*`, `/cdn-cgi/*`, Datadog, Sentry, issue #23)
 - `P7-01`: Phase 7 — Mock Replay server (`harflow mock`, issue #17), Validation Center & Native Tauri 2 desktop bundling (`apps/desktop`)
 - `P8-01`: Phase 8 — Optional sanitized-context AI assistant & extended generators (`harflow-ai`)
 

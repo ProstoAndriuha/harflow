@@ -88,7 +88,8 @@ Priorities: `P0` (Critical) | `P1` (Core) | `P2` (Important) | `P3` (Enhancement
 
 ## Future Epics (Phases 6–8)
 
-- `P6-01`: Browserless API & WebSocket discovery (`harflow scan <url> --no-browser`, issue #19)
+- `P6-00`: Zero-browser sandboxed JS/DOM micro-runtime (`harflow-runtime`) for real dynamic REST & WebSocket discovery without Chromium (issue #24)
+- `P6-01`: Browserless static API & WebSocket fallback scanner (`harflow scan <url> --no-browser`, issue #19)
 - `P6-02`: Active Browser Auto-Explorer clicking buttons/tabs/branches + CDP attach (`harflow capture <url> --explore`, issue #20)
 - `P6-03`: WebSocket (`ws://`/`wss://`) `_webSocketMessages` parsing & message schema inference (issue #21)
 - `P6-04`: Unified General Preview (`harflow preview` + Web Studio overview, issue #22)

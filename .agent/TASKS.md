@@ -90,7 +90,7 @@ Priorities: `P0` (Critical) | `P1` (Core) | `P2` (Important) | `P3` (Enhancement
 
 - `P6-00`: Zero-browser sandboxed JS/DOM micro-runtime (`harflow-runtime`) for real dynamic REST & WebSocket discovery without Chromium (issue #24)
 - `P6-01`: Browserless static API & WebSocket fallback scanner (`harflow scan <url> --no-browser`, issue #19)
-- `P6-02`: Active Browser Auto-Explorer clicking buttons/tabs/branches + CDP attach (`harflow capture <url> --explore`, issue #20)
+- `P6-02`: Active Browser Auto-Explorer clicking buttons/tabs/branches + CDP attach (`harflow capture <url> --explore`, issue #20) — DONE (local implementation, see ADR-0002): new `harflow-capture` crate (std-only CDP/WebSocket client, BFS explorer with same-origin/click/depth budgets and destructive-action denylist, DOM-quiet-window settle heuristic, HTTP + WebSocket HAR collection with redaction before storage), `harflow capture` CLI command, `_webSocketMessages` preserved through normalization into project storage. Verified with crate unit tests (incl. simulated-site explorer), CLI fake-CDP end-to-end test, fmt/clippy. Limitation: no real-Chromium run in this environment (none installed); `wss://` CDP endpoints unsupported.
 - `P6-03`: WebSocket (`ws://`/`wss://`) `_webSocketMessages` parsing & message schema inference (issue #21)
 - `P6-04`: Unified General Preview (`harflow preview` + Web Studio overview, issue #22)
 - `P6-05`: Smart Traffic Cleaner RUM/CDN/telemetry rules (`/_mon/*`, `/cdn-cgi/*`, Datadog, Sentry, issue #23)

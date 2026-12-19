@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::process;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
+use harflow_capture::{run_capture, ExploreConfig};
 use harflow_core::{ExitCode, HarflowError, SCHEMA_VERSION};
 use harflow_generator::{generate_sdk_preview, SdkTarget};
 use harflow_graph::GraphKind;
@@ -68,6 +69,8 @@ struct Cli {
 enum Commands {
     /// Import a HAR 1.2 file into a local HARFlow project (redacts secrets automatically)
     Import(ImportArgs),
+    /// Capture a site in a browser over CDP; --explore clicks links, tabs and buttons
+    Capture(CaptureArgs),
     /// Run deterministic endpoint, cleaner, schema, and session analysis on a project
     Analyze(ProjectArg),
     /// Preview or update Smart Traffic Cleaner include/exclude rules
@@ -103,6 +106,80 @@ struct ImportArgs {
     project: PathBuf,
     #[arg(long, default_value = "HARFlow Project")]
     name: String,
+}
+
+#[derive(Debug, Args)]
+struct CaptureArgs {
+    /// http(s) URL to capture (explicit opt-in: contacting the site is the purpose of this command)
+    url: String,
+    #[arg(
+        long,
+        value_name = "DIR",
+        help = "HARFlow project directory to create/open"
+    )]
+    project: Option<PathBuf>,
+    #[arg(long, default_value = "HARFlow Capture")]
+    name: String,
+    #[arg(
+        long,
+        help = "Autonomously explore links, tabs and non-link buttons within the click/depth budgets"
+    )]
+    explore: bool,
+    #[arg(
+        long = "cdp-url",
+        value_name = "URL",
+        help = "Attach to a running Chrome via its DevTools HTTP endpoint (e.g. http://127.0.0.1:9222) or page ws:// URL, preserving its login state"
+    )]
+    cdp_url: Option<String>,
+    #[arg(
+        long = "same-origin",
+        num_args = 0..=1,
+        require_equals = true,
+        default_value_t = true,
+        default_missing_value = "true",
+        help = "Only follow same-origin links (pass --same-origin=false to allow cross-origin)"
+    )]
+    same_origin: bool,
+    #[arg(
+        long = "max-clicks",
+        default_value_t = 100,
+        help = "Total link/button click budget"
+    )]
+    max_clicks: usize,
+    #[arg(
+        long = "max-depth",
+        default_value_t = 3,
+        help = "Maximum link-following depth from the start URL"
+    )]
+    max_depth: usize,
+    #[arg(
+        long = "allow-destructive",
+        help = "Allow clicking logout/delete/buy/submit-payment style controls (skipped by default)"
+    )]
+    allow_destructive: bool,
+    #[arg(
+        long,
+        help = "Launch the standalone browser headed instead of headless"
+    )]
+    headed: bool,
+    #[arg(
+        long = "browser-path",
+        value_name = "FILE",
+        help = "Chromium binary for standalone mode"
+    )]
+    browser_path: Option<PathBuf>,
+    #[arg(
+        long = "quiet-window-ms",
+        default_value_t = 750,
+        help = "DOM+network quiet window that counts as settled (no networkidle wait)"
+    )]
+    quiet_window_ms: u64,
+    #[arg(
+        long = "settle-timeout-ms",
+        default_value_t = 10_000,
+        help = "Hard cap on settle waiting per page"
+    )]
+    settle_timeout_ms: u64,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -344,6 +421,7 @@ fn run(cli: Cli) -> Result<(), HarflowError> {
             Ok(())
         }
         Commands::Import(args) => cmd_import(&cli, args),
+        Commands::Capture(args) => cmd_capture(&cli, args),
         Commands::Analyze(args) => cmd_analyze(&cli, args),
         Commands::Clean(args) => cmd_clean(&cli, args),
         Commands::Endpoints(args) => cmd_endpoints(&cli, args),
@@ -493,6 +571,80 @@ fn cmd_import(cli: &Cli, args: &ImportArgs) -> Result<(), HarflowError> {
                 args.project.display()
             );
         }
+    }
+    Ok(())
+}
+
+fn cmd_capture(cli: &Cli, args: &CaptureArgs) -> Result<(), HarflowError> {
+    // `capture` is an explicit opt-in network action: the user supplied the
+    // URL (and optionally a CDP endpoint), so it proceeds despite the
+    // --offline default that guards every analysis-only command.
+    let config = ExploreConfig {
+        same_origin: args.same_origin,
+        max_clicks: args.max_clicks,
+        max_depth: args.max_depth,
+        allow_destructive: args.allow_destructive,
+        headless: !args.headed,
+        cdp_url: args.cdp_url.clone(),
+        browser_path: args.browser_path.clone(),
+        quiet_window_ms: args.quiet_window_ms,
+        settle_timeout_ms: args.settle_timeout_ms,
+        explore: args.explore,
+    };
+
+    let outcome = run_capture(&args.url, &config)?;
+    let har_bytes = serde_json::to_vec(&outcome.har_file).map_err(|err| {
+        HarflowError::Storage(format!("captured HAR serialization failed: {err}"))
+    })?;
+
+    let project_dir = args
+        .project
+        .clone()
+        .or_else(|| cli.output.clone())
+        .unwrap_or_else(|| PathBuf::from("./harflow-capture-project"));
+
+    // Importing runs the standard normalizer + secret redaction pipeline;
+    // WebSocket payloads were already redacted by the capture collector.
+    let mut ws = if project_dir.join("project.json").exists() {
+        ProjectWorkspace::open(&project_dir)?
+    } else {
+        ProjectWorkspace::create(&project_dir, &args.name)?
+    };
+    let source = ws.import_har_bytes("capture.har.json", &har_bytes)?;
+    ws.analyze()?;
+
+    if cli.json {
+        let rendered = json!({
+            "url": args.url,
+            "mode": if args.explore { "explore" } else { "single-page" },
+            "attachedViaCdp": outcome.attached_via_cdp,
+            "project": project_dir.to_string_lossy(),
+            "pagesVisited": outcome.report.pages_visited,
+            "clicksUsed": outcome.report.clicks_used,
+            "destructiveSkipped": outcome.report.destructive_skipped,
+            "settleTimeouts": outcome.report.settle_timeouts,
+            "httpEntries": outcome.http_entry_count,
+            "webSocketMessages": outcome.web_socket_message_count,
+            "entriesImported": source.entry_count,
+            "redactedSecretsCount": source.redacted_secrets_count,
+        });
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&rendered)
+                .map_err(|err| HarflowError::Storage(err.to_string()))?
+        );
+    } else {
+        println!(
+            "Captured {} HTTP entries and {} WebSocket messages from {} ({} pages visited, {} clicks, {} destructive controls skipped, {} secrets redacted) into {}",
+            outcome.http_entry_count,
+            outcome.web_socket_message_count,
+            args.url,
+            outcome.report.pages_visited.len(),
+            outcome.report.clicks_used,
+            outcome.report.destructive_skipped,
+            source.redacted_secrets_count,
+            project_dir.display()
+        );
     }
     Ok(())
 }

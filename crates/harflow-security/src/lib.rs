@@ -50,6 +50,7 @@ const SENSITIVE_KEYS: &[&str] = &[
     "auth_token",
     "bearer_token",
     "session_id",
+    "token",
 ];
 
 const SENSITIVE_KEY_SUFFIXES: &[&str] = &[

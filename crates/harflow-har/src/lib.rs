@@ -73,6 +73,32 @@ pub struct HarEntry {
     pub pageref: Option<String>,
     #[serde(rename = "_initiator", default)]
     pub initiator: Option<HarInitiator>,
+    /// WebSocket frames for this entry (CDP capture extension, HAR 1.2 `_webSocketMessages`).
+    #[serde(
+        rename = "_webSocketMessages",
+        default,
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub web_socket_messages: Vec<HarWebSocketMessage>,
+}
+
+/// A single WebSocket frame recorded for a HAR entry.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HarWebSocketMessage {
+    /// `"send"` for client-to-server frames, `"receive"` for server-to-client frames.
+    #[serde(rename = "type")]
+    pub message_type: String,
+    /// RFC 6455 opcode: 1 = text, 2 = binary, 8 = close, 9 = ping, 10 = pong.
+    #[serde(default)]
+    pub opcode: u8,
+    /// Frame payload. Text frames carry their (secret-redacted) payload text;
+    /// binary frames carry the CDP base64 payload.
+    #[serde(default)]
+    pub payload: String,
+    /// Frame timestamp as seconds since the Unix epoch, when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time: Option<f64>,
 }
 
 fn deserialize_string_or_null<'de, D>(deserializer: D) -> Result<String, D::Error>

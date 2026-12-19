@@ -6,6 +6,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- Active Browser Auto-Explorer (`harflow capture <url> --explore`, issue #20), backed by a new std-only `harflow-capture` crate:
+  - Attaches to a running Chrome via `--cdp-url http://127.0.0.1:9222` (preserving the user's login/cookies) or launches a local headless/headed Chromium (`--browser-path` / `$HARFLOW_BROWSER_PATH`).
+  - BFS exploration of same-origin links (`--same-origin`, default true) plus in-page clicks on buttons, `[role=tab]`, `[role=menuitem]`, dropdowns and pagination controls, bounded by `--max-clicks` and `--max-depth`, with a denylist for destructive controls (logout/delete/buy/submit payment/...) unless `--allow-destructive` is passed.
+  - Captures HTTP requests/responses and WebSocket frames into the project through the standard redacting import pipeline; WS payloads are redacted in the collector and again on normalization. Page settling uses a DOM+network quiet-window heuristic (`--quiet-window-ms`, `--settle-timeout-ms`) instead of `networkidle`, so streaming pages cannot hang capture.
+  - HAR 1.2 `_webSocketMessages` entries (`harflow-har`) are preserved through normalization into project storage (`harflow-normalizer`).
+  - Bare `token` keys are now treated as sensitive by `harflow-security` (allowlisted pagination tokens such as `page_token` remain preserved).
+
 ## [0.2.0] - 2026-12-12
 
 ### Added

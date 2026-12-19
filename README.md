@@ -65,6 +65,8 @@ Run the CLI against a synthetic fixture:
 ```bash
 cargo run -p harflow-cli -- doctor --json
 cargo run -p harflow-cli -- import fixtures/har-valid/minimal-rest.har.json --project ./tmp-demo
+# Active capture: explore a site in Chromium (or attach to your Chrome via --cdp-url http://127.0.0.1:9222)
+cargo run -p harflow-cli -- capture https://example.com --explore --project ./tmp-capture
 cargo run -p harflow-cli -- analyze ./tmp-demo
 cargo run -p harflow-cli -- endpoints ./tmp-demo --json
 cargo run -p harflow-cli -- graph ./tmp-demo --format json

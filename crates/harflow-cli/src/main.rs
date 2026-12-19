@@ -12,8 +12,8 @@ use harflow_model::ConfirmationStatus;
 use harflow_project::ProjectWorkspace;
 use harflow_replay::{validate_replay_policy, ReplayConfig, ReplayMode, ValidationReport};
 use harflow_report::{
-    build_report, build_verified_zip, export_artifact, render_markdown_report, ExportArtifactKind,
-    ExportPayload,
+    build_report, build_verified_zip, ensure_no_secret_leakage, export_artifact, render_graph_dot,
+    render_graph_mermaid, render_markdown_report, ExportArtifactKind, ExportPayload,
 };
 use serde::Deserialize;
 use serde_json::json;
@@ -177,6 +177,8 @@ struct SessionsArgs {
 #[derive(Debug, Clone, Copy, ValueEnum)]
 enum GraphFormat {
     Json,
+    Mermaid,
+    Dot,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -244,6 +246,10 @@ enum ExportFormat {
     GraphJson,
     #[value(name = "graph-svg", alias = "graph_svg")]
     GraphSvg,
+    #[value(name = "graph-mermaid", alias = "graph_mermaid")]
+    GraphMermaid,
+    #[value(name = "graph-dot", alias = "graph_dot")]
+    GraphDot,
     #[value(name = "python-sdk-zip", alias = "python_sdk_zip")]
     PythonSdkZip,
     #[value(name = "typescript-sdk-zip", alias = "typescript_sdk_zip")]
@@ -690,12 +696,19 @@ fn cmd_sessions(cli: &Cli, args: &SessionsArgs) -> Result<(), HarflowError> {
 fn cmd_graph(cli: &Cli, args: &GraphArgs) -> Result<(), HarflowError> {
     let ws = ProjectWorkspace::open(&args.project)?;
     let graph = ws.build_graph(args.kind.into());
-    let _ = args.format;
-    let rendered =
-        serde_json::to_string_pretty(&graph).map_err(|e| HarflowError::Storage(e.to_string()))?;
+    let (rendered, filename) = match args.format {
+        GraphFormat::Json => (
+            serde_json::to_string_pretty(&graph)
+                .map_err(|e| HarflowError::Storage(e.to_string()))?,
+            "graph.json",
+        ),
+        GraphFormat::Mermaid => (render_graph_mermaid(&graph), "graph.mmd"),
+        GraphFormat::Dot => (render_graph_dot(&graph), "graph.dot"),
+    };
+    ensure_no_secret_leakage(filename, &rendered)?;
 
     if let Some(out_dir) = &cli.output {
-        write_output_file(out_dir, "graph.json", &rendered)?;
+        write_output_file(out_dir, filename, &rendered)?;
     }
     println!("{rendered}");
     Ok(())
@@ -753,6 +766,8 @@ fn cmd_export(cli: &Cli, args: &ExportArgs) -> Result<(), HarflowError> {
         ExportFormat::HtmlReport => ExportArtifactKind::HtmlReport,
         ExportFormat::GraphJson => ExportArtifactKind::GraphJson,
         ExportFormat::GraphSvg => ExportArtifactKind::GraphSvg,
+        ExportFormat::GraphMermaid => ExportArtifactKind::GraphMermaid,
+        ExportFormat::GraphDot => ExportArtifactKind::GraphDot,
         ExportFormat::PythonSdkZip => ExportArtifactKind::PythonSdkZip,
         ExportFormat::TypeScriptSdkZip => ExportArtifactKind::TypeScriptSdkZip,
         ExportFormat::BundleZip => ExportArtifactKind::ProjectBundleZip,

@@ -290,7 +290,13 @@ fn spawn_fake_chrome() -> u16 {
     std::thread::spawn(move || {
         for stream in listener.incoming() {
             match stream {
-                Ok(stream) => handle_connection(stream, port),
+                Ok(stream) => {
+                    // Handle each connection on its own thread so a
+                    // long-lived WebSocket connection does not block the
+                    // HTTP endpoint (slower scheduling on Windows makes the
+                    // sequential version flaky there).
+                    std::thread::spawn(move || handle_connection(stream, port));
+                }
                 Err(_) => break,
             }
         }

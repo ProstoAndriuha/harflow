@@ -1241,7 +1241,11 @@ impl CaptureCollector {
         if !self.index_by_request.contains_key(request_id) {
             self.on_web_socket_created(&json!({
                 "requestId": request_id,
-                "url": params.get("response").and_then(|r| r.get("url")).and_then(Value::as_str).unwrap_or_default(),
+                "url": params
+                    .get("response")
+                    .and_then(|r| r.get("url"))
+                    .and_then(Value::as_str)
+                    .unwrap_or_default(),
             }));
         }
         if let Some(&idx) = self.index_by_request.get(request_id) {
@@ -1534,7 +1538,9 @@ impl WsConnection {
             Err(err)
                 if matches!(
                     err.kind(),
-                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                    std::io::ErrorKind::WouldBlock
+                        | std::io::ErrorKind::TimedOut
+                        | std::io::ErrorKind::UnexpectedEof
                 ) =>
             {
                 Err(HarflowError::Storage(
@@ -1617,7 +1623,17 @@ impl WsConnection {
 }
 
 fn is_timeout_error(err: &HarflowError) -> bool {
-    err.to_string().contains("timed out")
+    let msg = err.to_string();
+    msg.contains("timed out")
+        || msg.contains("Timed out")
+        || msg.contains("WSAETIMEDOUT")
+        || msg.contains("10060")
+        // Windows (Winsock) can report an idle read timeout as a
+        // closed/reset socket instead of `TimedOut`.
+        || msg.contains("10054")
+        || msg.contains("10061")
+        || msg.contains("connection reset")
+        || msg.contains("forcibly closed")
 }
 
 // ---------------------------------------------------------------------------

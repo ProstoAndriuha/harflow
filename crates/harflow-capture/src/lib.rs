@@ -1631,6 +1631,7 @@ fn is_timeout_error(err: &HarflowError) -> bool {
         // Windows (Winsock) can report an idle read timeout as a
         // closed/reset socket instead of `TimedOut`.
         || msg.contains("10054")
+        || msg.contains("10053")
         || msg.contains("10061")
         || msg.contains("connection reset")
         || msg.contains("forcibly closed")

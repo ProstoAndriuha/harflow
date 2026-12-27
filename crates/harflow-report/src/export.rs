@@ -23,6 +23,8 @@ pub enum ExportArtifactKind {
     HtmlReport,
     GraphJson,
     GraphSvg,
+    GraphMermaid,
+    GraphDot,
     PythonSdkZip,
     TypeScriptSdkZip,
     ProjectBundleZip,
@@ -114,6 +116,28 @@ pub fn export_artifact(
             Ok(ExportedArtifact {
                 filename: "graph.svg".to_string(),
                 mime_type: "image/svg+xml",
+                payload: ExportPayload::Text(text),
+                entry_count: 1,
+            })
+        }
+        ExportArtifactKind::GraphMermaid => {
+            let graph = build_graph(model, &[], graph_kind);
+            let text = render_graph_mermaid(&graph);
+            ensure_no_secret_leakage("graph.mmd", &text)?;
+            Ok(ExportedArtifact {
+                filename: "graph.mmd".to_string(),
+                mime_type: "text/plain",
+                payload: ExportPayload::Text(text),
+                entry_count: 1,
+            })
+        }
+        ExportArtifactKind::GraphDot => {
+            let graph = build_graph(model, &[], graph_kind);
+            let text = render_graph_dot(&graph);
+            ensure_no_secret_leakage("graph.dot", &text)?;
+            Ok(ExportedArtifact {
+                filename: "graph.dot".to_string(),
+                mime_type: "text/vnd.graphviz",
                 payload: ExportPayload::Text(text),
                 entry_count: 1,
             })
@@ -363,6 +387,127 @@ pub fn render_graph_svg(graph: &GraphViewModel) -> String {
     out
 }
 
+/// Renders a `GraphViewModel` as a Mermaid `flowchart LR` diagram.
+///
+/// Node identifiers are sanitized to `n0`, `n1`, ... (mapped deterministically in document
+/// order) because Mermaid identifiers cannot contain hyphens, slashes or dots. Edge confidence
+/// and confirmation status are encoded inside the edge label, since Mermaid flowchart edges do
+/// not support arbitrary attributes.
+#[must_use]
+pub fn render_graph_mermaid(graph: &GraphViewModel) -> String {
+    let mut id_map: BTreeMap<&str, String> = BTreeMap::new();
+    for (idx, node) in graph.nodes.iter().enumerate() {
+        id_map.insert(node.id.as_str(), format!("n{idx}"));
+    }
+    let mut out = String::from("flowchart LR\n");
+    for node in &graph.nodes {
+        let safe_id = id_map
+            .get(node.id.as_str())
+            .cloned()
+            .unwrap_or_else(|| sanitize_mermaid_id(&node.id));
+        out.push_str(&format!(
+            "    {safe_id}[\"{}\"]\n",
+            escape_mermaid_label(&node.label)
+        ));
+    }
+    for edge in &graph.edges {
+        let src = id_map
+            .get(edge.source_node_id.as_str())
+            .cloned()
+            .unwrap_or_else(|| sanitize_mermaid_id(&edge.source_node_id));
+        let dst = id_map
+            .get(edge.target_node_id.as_str())
+            .cloned()
+            .unwrap_or_else(|| sanitize_mermaid_id(&edge.target_node_id));
+        let label = format!(
+            "{} (conf {:.2}, {})",
+            edge.label,
+            edge.confidence,
+            confirmation_status_str(edge.status)
+        );
+        out.push_str(&format!(
+            "    {src} -->|\"{}\"| {dst}\n",
+            escape_mermaid_label(&label)
+        ));
+    }
+    out
+}
+
+fn confirmation_status_str(status: harflow_model::ConfirmationStatus) -> &'static str {
+    match status {
+        harflow_model::ConfirmationStatus::Confirmed => "confirmed",
+        harflow_model::ConfirmationStatus::Likely => "likely",
+        harflow_model::ConfirmationStatus::Unknown => "unknown",
+        harflow_model::ConfirmationStatus::Rejected => "rejected",
+        harflow_model::ConfirmationStatus::UserConfirmed => "user_confirmed",
+    }
+}
+
+fn sanitize_mermaid_id(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len() + 1);
+    if raw.chars().next().is_none_or(|c| !c.is_ascii_alphabetic()) {
+        out.push('n');
+    }
+    for c in raw.chars() {
+        if c.is_ascii_alphanumeric() {
+            out.push(c);
+        } else {
+            out.push('_');
+        }
+    }
+    out
+}
+
+fn escape_mermaid_label(input: &str) -> String {
+    input
+        .replace('&', "#amp;")
+        .replace('"', "#quot;")
+        .replace('|', "#124;")
+        .replace('[', "#91;")
+        .replace(']', "#93;")
+        .replace('{', "#123;")
+        .replace('}', "#125;")
+        .replace(['\n', '\r'], " ")
+}
+
+/// Renders a `GraphViewModel` as a Graphviz DOT `digraph` document.
+#[must_use]
+pub fn render_graph_dot(graph: &GraphViewModel) -> String {
+    let mut out =
+        String::from("digraph harflow {\n    rankdir=LR;\n    node [shape=box, style=rounded];\n");
+    for node in &graph.nodes {
+        out.push_str(&format!(
+            "    \"{}\" [label=\"{}\"];\n",
+            escape_dot(&node.id),
+            escape_dot(&node.label)
+        ));
+    }
+    for edge in &graph.edges {
+        let label = format!(
+            "{} (conf {:.2}, {})",
+            edge.label,
+            edge.confidence,
+            confirmation_status_str(edge.status)
+        );
+        out.push_str(&format!(
+            "    \"{}\" -> \"{}\" [label=\"{}\"];\n",
+            escape_dot(&edge.source_node_id),
+            escape_dot(&edge.target_node_id),
+            escape_dot(&label)
+        ));
+    }
+    out.push_str("}\n");
+    out
+}
+
+fn escape_dot(input: &str) -> String {
+    input
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('\n', "\\n")
+        .replace('\r', "")
+}
+
 pub(crate) fn escape_xml(input: &str) -> String {
     input
         .replace('&', "&amp;")
@@ -370,4 +515,135 @@ pub(crate) fn escape_xml(input: &str) -> String {
         .replace('>', "&gt;")
         .replace('"', "&quot;")
         .replace('\'', "&apos;")
+}
+
+#[cfg(test)]
+mod tests {
+    use harflow_graph::{GraphEdge, GraphKind, GraphNode, GraphViewModel};
+    use harflow_model::ConfirmationStatus;
+
+    use super::*;
+
+    fn sample_graph() -> GraphViewModel {
+        GraphViewModel {
+            schema_version: "test".to_string(),
+            project_id: "p1".to_string(),
+            kind: GraphKind::Endpoint,
+            nodes: vec![
+                GraphNode {
+                    id: "ep-1".to_string(),
+                    label: "GET /v1/items".to_string(),
+                    node_type: "endpoint".to_string(),
+                    method: Some("GET".to_string()),
+                    host: Some("api.example.test".to_string()),
+                },
+                GraphNode {
+                    id: "ep-2".to_string(),
+                    label: "POST /v1/items/{id}".to_string(),
+                    node_type: "endpoint".to_string(),
+                    method: Some("POST".to_string()),
+                    host: Some("api.example.test".to_string()),
+                },
+            ],
+            edges: vec![GraphEdge {
+                id: "dep-1".to_string(),
+                source_node_id: "ep-1".to_string(),
+                target_node_id: "ep-2".to_string(),
+                status: ConfirmationStatus::Confirmed,
+                confidence: 0.92,
+                label: "$.id -> id".to_string(),
+                dependency_type: None,
+                is_pagination_loop: None,
+            }],
+            has_cycles: false,
+        }
+    }
+
+    fn empty_graph() -> GraphViewModel {
+        GraphViewModel {
+            schema_version: "test".to_string(),
+            project_id: "p1".to_string(),
+            kind: GraphKind::Endpoint,
+            nodes: Vec::new(),
+            edges: Vec::new(),
+            has_cycles: false,
+        }
+    }
+
+    #[test]
+    fn mermaid_renders_flowchart_lr_with_edges_and_annotations() {
+        let out = render_graph_mermaid(&sample_graph());
+        assert!(out.starts_with("flowchart LR\n"));
+        assert!(out.contains("GET /v1/items"));
+        assert!(out.contains("-->|\""));
+        assert!(out.contains("conf 0.92"));
+        assert!(out.contains("confirmed"));
+        // No raw attribute syntax like a --> b [conf=...] which Mermaid rejects.
+        assert!(!out.contains("conf=\""));
+    }
+
+    #[test]
+    fn mermaid_escapes_special_characters() {
+        let mut graph = sample_graph();
+        graph.nodes[0].label = "GET /v1/\"weird\"[x]|pipe{a}".to_string();
+        graph.edges[0].label = "\"quoted\" [bracket]".to_string();
+        let out = render_graph_mermaid(&graph);
+        assert!(!out.contains("\"weird\""));
+        assert!(out.contains("#quot;"));
+        assert!(out.contains("#91;"));
+        assert!(out.contains("#124;"));
+    }
+
+    #[test]
+    fn mermaid_empty_graph_is_valid() {
+        let out = render_graph_mermaid(&empty_graph());
+        assert_eq!(out, "flowchart LR\n");
+    }
+
+    #[test]
+    fn dot_renders_digraph_with_escaped_quotes_and_paths() {
+        let mut graph = sample_graph();
+        graph.nodes[0].label = "GET /v1/\"quoted\"\\back".to_string();
+        let out = render_graph_dot(&graph);
+        assert!(out.starts_with("digraph harflow {"));
+        assert!(out.ends_with("}\n"));
+        assert!(out.contains("rankdir=LR;"));
+        assert!(out.contains("\"ep-1\" -> \"ep-2\""));
+        assert!(out.contains("\\\"quoted\\\""));
+        assert!(out.contains("\\\\back"));
+        assert!(!out.contains("\n\n\n"));
+        // label line must not contain an unescaped interior quote terminating it early
+        let node_line = out.lines().find(|l| l.contains("quoted")).unwrap();
+        assert!(node_line.trim().ends_with("];"));
+    }
+
+    #[test]
+    fn dot_empty_graph_is_valid() {
+        let out = render_graph_dot(&empty_graph());
+        assert!(out.contains("digraph harflow {"));
+        assert!(out.ends_with("}\n"));
+    }
+
+    #[test]
+    fn export_mermaid_and_dot_pass_secret_scan() {
+        let model = ApiModel::empty("proj-exp", "Export Demo");
+        let mmd = export_artifact(
+            &model,
+            ExportArtifactKind::GraphMermaid,
+            GraphKind::Endpoint,
+        )
+        .expect("mermaid export");
+        assert_eq!(mmd.filename, "graph.mmd");
+        match mmd.payload {
+            ExportPayload::Text(text) => assert!(text.starts_with("flowchart LR")),
+            ExportPayload::Binary(_) => panic!("expected text payload"),
+        }
+        let dot = export_artifact(&model, ExportArtifactKind::GraphDot, GraphKind::Endpoint)
+            .expect("dot export");
+        assert_eq!(dot.filename, "graph.dot");
+        match dot.payload {
+            ExportPayload::Text(text) => assert!(text.contains("digraph harflow")),
+            ExportPayload::Binary(_) => panic!("expected text payload"),
+        }
+    }
 }

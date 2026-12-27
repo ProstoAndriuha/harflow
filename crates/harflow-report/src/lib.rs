@@ -8,8 +8,8 @@ use harflow_model::{ApiModel, ConfirmationStatus, Diagnostic};
 use serde::{Deserialize, Serialize};
 
 pub use crate::export::{
-    build_verified_zip, ensure_no_secret_leakage, export_artifact, render_graph_svg,
-    ExportArtifactKind, ExportPayload, ExportedArtifact,
+    build_verified_zip, ensure_no_secret_leakage, export_artifact, render_graph_dot,
+    render_graph_mermaid, render_graph_svg, ExportArtifactKind, ExportPayload, ExportedArtifact,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

@@ -1,10 +1,10 @@
 use std::fs::{self, File};
-use std::io::BufReader;
+use std::io::{BufReader, Cursor};
 use std::path::{Path, PathBuf};
 use std::process;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
-use harflow_capture::{run_capture, ExploreConfig};
+use harflow_capture::{run_capture, sanitize_url, ExploreConfig};
 use harflow_core::{ExitCode, HarflowError, SCHEMA_VERSION};
 use harflow_generator::{generate_sdk_preview, SdkTarget};
 use harflow_graph::GraphKind;
@@ -598,6 +598,10 @@ fn cmd_capture(cli: &Cli, args: &CaptureArgs) -> Result<(), HarflowError> {
         explore: args.explore,
     };
 
+    if let Some(cfg_path) = cli.config.as_deref() {
+        let _ = load_import_limits(Some(cfg_path), ImportLimits::default().default_max_bytes)?;
+    }
+
     let outcome = run_capture(&args.url, &config)?;
     let har_bytes = serde_json::to_vec(&outcome.har_file).map_err(|err| {
         HarflowError::Storage(format!("captured HAR serialization failed: {err}"))
@@ -616,16 +620,41 @@ fn cmd_capture(cli: &Cli, args: &CaptureArgs) -> Result<(), HarflowError> {
     } else {
         ProjectWorkspace::create(&project_dir, &args.name)?
     };
-    let source = ws.import_har_bytes("capture.har.json", &har_bytes)?;
+    let limits = load_import_limits(
+        cli.config.as_deref(),
+        ws.manifest.settings.max_har_size_bytes,
+    )?;
+    let (source, summary) =
+        ws.import_har_reader("capture.har.json", Cursor::new(&har_bytes), Some(limits))?;
+    if cli.strict && !summary.skipped_entries.is_empty() {
+        return Err(HarflowError::InvalidSource(format!(
+            "strict mode failed: {} malformed/partial entries skipped in 'capture.har.json'",
+            summary.skipped_entries.len()
+        )));
+    }
     ws.analyze()?;
+    if cli.strict && ws.manifest.statistics.unknown_mappings > 0 {
+        return Err(HarflowError::Analysis(format!(
+            "strict mode failed: {} unknown dependency mappings remain",
+            ws.manifest.statistics.unknown_mappings
+        )));
+    }
+
+    let redacted_url = sanitize_url(&args.url);
+    let redacted_pages: Vec<String> = outcome
+        .report
+        .pages_visited
+        .iter()
+        .map(|u| sanitize_url(u))
+        .collect();
 
     if cli.json {
         let rendered = json!({
-            "url": args.url,
+            "url": redacted_url,
             "mode": if args.explore { "explore" } else { "single-page" },
             "attachedViaCdp": outcome.attached_via_cdp,
             "project": project_dir.to_string_lossy(),
-            "pagesVisited": outcome.report.pages_visited,
+            "pagesVisited": redacted_pages,
             "clicksUsed": outcome.report.clicks_used,
             "destructiveSkipped": outcome.report.destructive_skipped,
             "settleTimeouts": outcome.report.settle_timeouts,
@@ -644,8 +673,8 @@ fn cmd_capture(cli: &Cli, args: &CaptureArgs) -> Result<(), HarflowError> {
             "Captured {} HTTP entries and {} WebSocket messages from {} ({} pages visited, {} clicks, {} destructive controls skipped, {} secrets redacted) into {}",
             outcome.http_entry_count,
             outcome.web_socket_message_count,
-            args.url,
-            outcome.report.pages_visited.len(),
+            redacted_url,
+            redacted_pages.len(),
             outcome.report.clicks_used,
             outcome.report.destructive_skipped,
             source.redacted_secrets_count,

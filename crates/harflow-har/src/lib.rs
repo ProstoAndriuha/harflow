@@ -93,8 +93,13 @@ pub struct HarWebSocketMessage {
     #[serde(default)]
     pub opcode: u8,
     /// Frame payload. Text frames carry their (secret-redacted) payload text;
-    /// binary frames carry the CDP base64 payload.
-    #[serde(default)]
+    /// binary frames carry the CDP base64 payload. Accepts Chrome DevTools'
+    /// `data` field name via serde alias.
+    #[serde(
+        default,
+        alias = "data",
+        deserialize_with = "deserialize_string_or_null"
+    )]
     pub payload: String,
     /// Frame timestamp as seconds since the Unix epoch, when known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -730,5 +735,32 @@ mod tests {
         let truncated = br#"{"log":{"version":"1.2","entries":[{"request":{"method":"GET""#;
         let err_trunc = parse_har_bytes(truncated, &ImportLimits::default()).unwrap_err();
         assert_eq!(err_trunc.exit_code().as_i32(), 3);
+    }
+
+    #[test]
+    fn parses_chrome_websocket_messages_using_data_alias() {
+        let raw = br#"{
+          "log": {
+            "version": "1.2",
+            "entries": [
+              {
+                "request": { "method": "GET", "url": "wss://stream.example.test/ws" },
+                "response": { "status": 101 },
+                "_webSocketMessages": [
+                  { "type": "send", "time": 1700000000.1, "opcode": 1, "data": "Hello, WebSockets!" },
+                  { "type": "receive", "time": 1700000000.2, "opcode": 1, "payload": "Legacy payload" },
+                  { "type": "receive", "opcode": 1, "data": null }
+                ]
+              }
+            ]
+          }
+        }"#;
+
+        let parsed = parse_har_bytes(raw, &ImportLimits::default()).expect("parse chrome ws har");
+        let msgs = &parsed.log.entries[0].web_socket_messages;
+        assert_eq!(msgs.len(), 3);
+        assert_eq!(msgs[0].payload, "Hello, WebSockets!");
+        assert_eq!(msgs[1].payload, "Legacy payload");
+        assert_eq!(msgs[2].payload, "");
     }
 }

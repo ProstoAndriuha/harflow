@@ -466,3 +466,317 @@ fn cdp_url_validation_rejects_unknown_schemes() {
         "ws://127.0.0.1:9222/devtools/page/1"
     );
 }
+
+#[test]
+fn parse_url_splits_authority_before_stripping_userinfo() {
+    let parsed = parse_url("https://evil.test/path@site.test/").expect("parse path with @");
+    assert_eq!(parsed.host, "evil.test");
+    assert_eq!(parsed.path, "/path@site.test/");
+    assert!(!is_same_origin(
+        "https://site.test/",
+        "https://evil.test/path@site.test/"
+    ));
+
+    let user = "alice";
+    let cred = "hf_synthetic_pw";
+    let with_userinfo_raw = format!("https://{user}:{cred}@site.test:8443/path@other.test?x=1");
+    let with_userinfo = parse_url(&with_userinfo_raw).expect("parse userinfo with @ in path");
+    assert_eq!(with_userinfo.host, "site.test");
+    assert_eq!(with_userinfo.port, Some(8443));
+    assert_eq!(with_userinfo.path, "/path@other.test");
+    assert_eq!(with_userinfo.origin(), "https://site.test:8443");
+    let same_origin_candidate = format!("https://{user}:{cred}@site.test:8443/path@other.test");
+    assert!(is_same_origin(
+        "https://site.test:8443/",
+        &same_origin_candidate
+    ));
+}
+
+#[test]
+fn sanitize_url_strips_userinfo_fragment_and_redacts_percent_encoded_keys() {
+    let user = "alice";
+    let cred = "hf_synthetic_pw";
+    let tok = "hf_synthetic_tok";
+    let frag = "hf_synthetic_frag";
+    let url = format!("wss://{user}:{cred}@api.test/stream?to%6ben={tok}&room=chat#{frag}");
+    let clean = sanitize_url(&url);
+    assert!(!clean.contains(user), "{clean}");
+    assert!(!clean.contains(cred), "{clean}");
+    assert!(!clean.contains(tok), "{clean}");
+    assert!(!clean.contains(frag), "{clean}");
+    assert!(clean.starts_with("wss://api.test/stream?"), "{clean}");
+    assert!(clean.contains("to%6ben=[REDACTED:token:"), "{clean}");
+    assert!(clean.contains("room=chat"), "{clean}");
+
+    // Query-less URL still strips userinfo and fragment.
+    let no_query_raw = format!("https://{user}:{cred}@site.test/dash#secret");
+    let no_query = sanitize_url(&no_query_raw);
+    assert_eq!(no_query, "https://site.test/dash");
+}
+
+#[test]
+fn classify_and_count_destructive_check_both_text_and_aria_label() {
+    let page = "https://site.test/";
+    let elements = vec![
+        DiscoveredElement {
+            aria_label: "Delete account".to_string(),
+            ..el(0, "button", "button", None, "×")
+        },
+        DiscoveredElement {
+            aria_label: "Log out".to_string(),
+            ..el(1, "link", "a", Some("/action"), "→")
+        },
+        DiscoveredElement {
+            aria_label: "Close dialog".to_string(),
+            ..el(2, "button", "button", None, "×")
+        },
+    ];
+    let config = ExploreConfig::default();
+    let actions = classify_actions(page, &elements, &config);
+    assert_eq!(actions.len(), 1);
+    assert_eq!(actions[0].element_index, 2);
+    assert_eq!(count_destructive_skipped(&elements, &config), 2);
+}
+
+struct LinkOnlySession {
+    pages: BTreeMap<String, Vec<DiscoveredElement>>,
+    current: String,
+    navigated: Vec<String>,
+}
+
+impl ExploreSession for LinkOnlySession {
+    fn navigate(&mut self, url: &str) -> Result<(), HarflowError> {
+        self.current = url.to_string();
+        self.navigated.push(url.to_string());
+        Ok(())
+    }
+
+    fn discover(&mut self) -> Result<Vec<DiscoveredElement>, HarflowError> {
+        Ok(self.pages.get(&self.current).cloned().unwrap_or_default())
+    }
+
+    fn click_element(&mut self, _action: &ClickAction) -> Result<Option<String>, HarflowError> {
+        Ok(None)
+    }
+
+    fn current_url(&mut self) -> Result<String, HarflowError> {
+        Ok(self.current.clone())
+    }
+
+    fn poll_settle(&mut self) -> Result<(String, bool, bool), HarflowError> {
+        Ok((format!("stable-{}", self.current), true, false))
+    }
+}
+
+#[test]
+fn explorer_charges_links_on_navigation_not_enqueue() {
+    let mut pages = BTreeMap::new();
+    pages.insert(
+        "https://site.test/".to_string(),
+        vec![
+            el(0, "link", "a", Some("/one"), "One"),
+            el(1, "link", "a", Some("/two"), "Two"),
+        ],
+    );
+    pages.insert("https://site.test/one".to_string(), Vec::new());
+    pages.insert("https://site.test/two".to_string(), Vec::new());
+
+    let mut session = LinkOnlySession {
+        pages,
+        current: String::new(),
+        navigated: Vec::new(),
+    };
+    let config = ExploreConfig {
+        max_clicks: 1,
+        ..fast_config()
+    };
+    let report = explore(&mut session, "https://site.test/", &config).expect("explore links");
+    assert_eq!(report.clicks_used, 1);
+    assert_eq!(
+        report.pages_visited,
+        vec![
+            "https://site.test/".to_string(),
+            "https://site.test/one".to_string()
+        ]
+    );
+    assert_eq!(
+        session.navigated,
+        vec![
+            "https://site.test/".to_string(),
+            "https://site.test/one".to_string()
+        ]
+    );
+}
+
+struct OffOriginButtonSession {
+    current: String,
+    discovered_urls: Vec<String>,
+    clicked: Vec<String>,
+}
+
+impl ExploreSession for OffOriginButtonSession {
+    fn navigate(&mut self, url: &str) -> Result<(), HarflowError> {
+        self.current = url.to_string();
+        Ok(())
+    }
+
+    fn discover(&mut self) -> Result<Vec<DiscoveredElement>, HarflowError> {
+        self.discovered_urls.push(self.current.clone());
+        if self.current == "https://site.test/" {
+            Ok(vec![el(0, "button", "button", None, "External portal")])
+        } else {
+            Ok(vec![el(0, "button", "button", None, "External action")])
+        }
+    }
+
+    fn click_element(&mut self, action: &ClickAction) -> Result<Option<String>, HarflowError> {
+        self.clicked.push(action.text.clone());
+        if action.text == "External portal" {
+            self.current = "https://other.test/landing".to_string();
+            return Ok(Some(self.current.clone()));
+        }
+        Ok(None)
+    }
+
+    fn current_url(&mut self) -> Result<String, HarflowError> {
+        Ok(self.current.clone())
+    }
+
+    fn poll_settle(&mut self) -> Result<(String, bool, bool), HarflowError> {
+        Ok((format!("stable-{}", self.current), true, false))
+    }
+}
+
+#[test]
+fn explorer_stops_before_discovering_off_origin_button_destination() {
+    let mut session = OffOriginButtonSession {
+        current: String::new(),
+        discovered_urls: Vec::new(),
+        clicked: Vec::new(),
+    };
+    let report =
+        explore(&mut session, "https://site.test/", &fast_config()).expect("same-origin explore");
+
+    assert_eq!(report.pages_visited, vec!["https://site.test/".to_string()]);
+    assert_eq!(session.clicked, vec!["External portal".to_string()]);
+    assert!(
+        session
+            .discovered_urls
+            .iter()
+            .all(|u| !u.contains("other.test")),
+        "discovered controls on external origin: {:?}",
+        session.discovered_urls
+    );
+}
+
+#[test]
+fn collector_records_redirect_hops_as_separate_entries_and_redacts_enveloped_ws() {
+    let mut collector = CaptureCollector::new();
+    collector.handle_event(
+        "Network.requestWillBeSent",
+        &json!({
+            "requestId": "req-redir",
+            "wallTime": 1_700_000_000.0,
+            "timestamp": 10.0,
+            "request": {
+                "method": "POST",
+                "url": "https://api.test/login",
+                "headers": { "Content-Type": "application/json" },
+                "postData": "{\"user\":\"alice\"}"
+            }
+        }),
+    );
+    collector.handle_event(
+        "Network.requestWillBeSent",
+        &json!({
+            "requestId": "req-redir",
+            "wallTime": 1_700_000_000.15,
+            "timestamp": 10.15,
+            "redirectResponse": {
+                "url": "https://api.test/login",
+                "status": 302,
+                "statusText": "Found",
+                "mimeType": "text/html",
+                "headers": { "Location": "/home" }
+            },
+            "request": {
+                "method": "GET",
+                "url": "https://api.test/home",
+                "headers": {}
+            }
+        }),
+    );
+    collector.handle_event(
+        "Network.responseReceived",
+        &json!({
+            "requestId": "req-redir",
+            "timestamp": 10.30,
+            "response": {
+                "url": "https://api.test/home",
+                "status": 200,
+                "statusText": "OK",
+                "mimeType": "application/json",
+                "headers": { "Content-Type": "application/json" }
+            }
+        }),
+    );
+    collector.handle_event(
+        "Network.loadingFinished",
+        &json!({ "requestId": "req-redir", "timestamp": 10.35 }),
+    );
+    collector.set_response_body("req-redir", "{\"home\":true}", false);
+
+    collector.handle_event(
+        "Network.webSocketCreated",
+        &json!({
+            "requestId": "ws-sio",
+            "wallTime": 1_700_000_001.0,
+            "url": "wss://api.test/socket.io/?to%6ben=hf_synthetic_ws_q_secret"
+        }),
+    );
+    collector.handle_event(
+        "Network.webSocketFrameSent",
+        &json!({
+            "requestId": "ws-sio",
+            "response": {
+                "opcode": 1,
+                "payloadData": "42[\"auth\",{\"token\":\"hf_synthetic_sio_frame_secret\"}]"
+            }
+        }),
+    );
+
+    let har = collector.into_har_file();
+    assert_eq!(har.log.entries.len(), 3);
+
+    // Hop 1: original POST /login with 302 redirect response.
+    let hop1 = &har.log.entries[0];
+    assert_eq!(hop1.request.method, "POST");
+    assert_eq!(hop1.request.url, "https://api.test/login");
+    assert_eq!(hop1.response.status, 302);
+    assert!(hop1
+        .response
+        .headers
+        .iter()
+        .any(|h| h.name == "Location" && h.value == "/home"));
+    assert!(hop1.response.content.text.is_none());
+
+    // Hop 2: redirected GET /home with 200 response and final body.
+    let hop2 = &har.log.entries[1];
+    assert_eq!(hop2.request.method, "GET");
+    assert_eq!(hop2.request.url, "https://api.test/home");
+    assert_eq!(hop2.response.status, 200);
+    assert_eq!(
+        hop2.response.content.text.as_deref(),
+        Some("{\"home\":true}")
+    );
+
+    // WebSocket URL + enveloped Socket.IO frame redacted.
+    let ws = &har.log.entries[2];
+    assert!(!ws.request.url.contains("hf_synthetic_ws_q_secret"));
+    assert!(ws.request.url.contains("[REDACTED:token:"));
+    assert_eq!(ws.web_socket_messages.len(), 1);
+    assert!(!ws.web_socket_messages[0]
+        .payload
+        .contains("hf_synthetic_sio_frame_secret"));
+    assert!(ws.web_socket_messages[0].payload.starts_with("42["));
+}

@@ -30,7 +30,7 @@ use harflow_har::{
     HarRequest, HarResponse, HarWebSocketMessage,
 };
 use harflow_security::{
-    sanitize_json_value, sanitize_query_param, sanitize_secret_like_string, RedactedValue,
+    sanitize_query_param, sanitize_ws_text_payload as redact_ws_text_payload, RedactedValue,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -168,14 +168,14 @@ pub fn parse_url(raw: &str) -> Option<ParsedUrl> {
         Some((before, q)) => (before, Some(q.to_string())),
         None => (without_fragment, None),
     };
-    // Strip any userinfo.
-    let authority_path = authority_path
-        .rsplit_once('@')
-        .map_or(authority_path, |(_, after)| after);
-    let (authority, path) = match authority_path.find('/') {
+    let (raw_authority, path) = match authority_path.find('/') {
         Some(idx) => (&authority_path[..idx], &authority_path[idx..]),
         None => (authority_path, "/"),
     };
+    // Strip any userinfo from the authority only, never from the path.
+    let authority = raw_authority
+        .rsplit_once('@')
+        .map_or(raw_authority, |(_, after)| after);
     if authority.is_empty() {
         return None;
     }
@@ -465,7 +465,7 @@ pub fn classify_actions(
             if config.same_origin && !is_same_origin(page_url, &resolved) {
                 continue;
             }
-            if !config.allow_destructive && destructive_reason(&label, &resolved).is_some() {
+            if !config.allow_destructive && element_destructive_reason(el, &resolved).is_some() {
                 continue;
             }
             if !seen_links.insert(resolved.clone()) {
@@ -478,7 +478,7 @@ pub fn classify_actions(
                 element_index: el.index,
             });
         } else if is_click_kind(el) {
-            if !config.allow_destructive && destructive_reason(&label, "").is_some() {
+            if !config.allow_destructive && element_destructive_reason(el, "").is_some() {
                 continue;
             }
             actions.push(ClickAction {
@@ -492,6 +492,13 @@ pub fn classify_actions(
     actions
 }
 
+/// Checks the destructive denylist against both visible text and `aria_label`
+/// (plus the resolved target URL when present) so controls like
+/// `<button aria-label="Delete">×</button>` cannot bypass the guard.
+fn element_destructive_reason(el: &DiscoveredElement, href: &str) -> Option<&'static str> {
+    destructive_reason(&el.text, href).or_else(|| destructive_reason(&el.aria_label, ""))
+}
+
 /// Counts visible, enabled controls skipped purely because of the denylist.
 #[must_use]
 pub fn count_destructive_skipped(elements: &[DiscoveredElement], config: &ExploreConfig) -> usize {
@@ -501,7 +508,7 @@ pub fn count_destructive_skipped(elements: &[DiscoveredElement], config: &Explor
     elements
         .iter()
         .filter(|el| !el.disabled && el.visible)
-        .filter(|el| destructive_reason(&el.label(), el.href.as_deref().unwrap_or("")).is_some())
+        .filter(|el| element_destructive_reason(el, el.href.as_deref().unwrap_or("")).is_some())
         .count()
 }
 
@@ -840,17 +847,36 @@ pub fn explore<S: ExploreSession>(
     let mut visited: BTreeSet<String> = BTreeSet::new();
     let mut queue: VecDeque<(String, usize)> = VecDeque::new();
     visited.insert(start.clone());
-    queue.push_back((start, 0));
+    queue.push_back((start.clone(), 0));
 
     while let Some((page_url, depth)) = queue.pop_front() {
+        // Charge link navigations when actually performed rather than on
+        // enqueue so queued links are never charged and then discarded.
+        if depth > 0 {
+            if report.clicks_used >= config.max_clicks {
+                break;
+            }
+            report.clicks_used += 1;
+        }
         session.navigate(&page_url)?;
         settle_session(session, config, &mut report)?;
-        report.pages_visited.push(page_url.clone());
+        let settled_url = session
+            .current_url()
+            .ok()
+            .map(|u| strip_fragment(&u))
+            .filter(|u| !u.is_empty())
+            .unwrap_or_else(|| page_url.clone());
+
+        report.pages_visited.push(sanitize_url(&page_url));
+
+        if config.same_origin && !is_same_origin(&start, &settled_url) {
+            continue;
+        }
 
         let mut clicked_signatures: BTreeSet<String> = BTreeSet::new();
         let mut elements = session.discover()?;
         report.destructive_skipped += count_destructive_skipped(&elements, config);
-        let mut actions = classify_actions(&page_url, &elements, config);
+        let mut actions = classify_actions(&settled_url, &elements, config);
 
         loop {
             if report.clicks_used >= config.max_clicks {
@@ -873,33 +899,60 @@ pub fn explore<S: ExploreSession>(
                         visited.insert(target.clone());
                         queue.push_back((target, depth + 1));
                         report.links_enqueued += 1;
-                        report.clicks_used += 1;
                     }
                 }
                 ClickActionKind::Click => {
                     report.clicks_used += 1;
                     let navigated = session.click_element(&action)?;
                     settle_session(session, config, &mut report)?;
-                    if let Some(new_url) = navigated {
-                        let new_url = strip_fragment(&new_url);
-                        if new_url != page_url && !visited.contains(&new_url) {
-                            visited.insert(new_url.clone());
+
+                    let nav_url = navigated
+                        .as_deref()
+                        .map(strip_fragment)
+                        .filter(|u| !u.is_empty());
+                    let cur_url = session
+                        .current_url()
+                        .ok()
+                        .map(|u| strip_fragment(&u))
+                        .filter(|u| !u.is_empty());
+
+                    // Re-check same-origin against the settled URL before
+                    // enqueueing or discovering controls on the destination.
+                    if config.same_origin
+                        && (cur_url
+                            .as_deref()
+                            .is_some_and(|u| !is_same_origin(&start, u))
+                            || nav_url
+                                .as_deref()
+                                .is_some_and(|u| !is_same_origin(&start, u)))
+                    {
+                        break;
+                    }
+
+                    let settled_after_click = match (cur_url, nav_url) {
+                        (Some(cur), Some(nav)) if cur == page_url && nav != page_url => Some(nav),
+                        (Some(cur), _) => Some(cur),
+                        (None, Some(nav)) => Some(nav),
+                        (None, None) => None,
+                    };
+
+                    if let Some(ref dest_url) = settled_after_click {
+                        if dest_url != &page_url && !visited.contains(dest_url) {
+                            visited.insert(dest_url.clone());
                             if depth < config.max_depth {
-                                queue.push_back((new_url, depth + 1));
+                                queue.push_back((dest_url.clone(), depth + 1));
                                 report.links_enqueued += 1;
                             }
                         }
                     }
+
                     // The click may have revealed new controls (tab panels,
                     // dropdowns, ...): rediscover within the same budget.
+                    let discover_base = settled_after_click.as_deref().unwrap_or(&settled_url);
                     elements = session.discover()?;
-                    actions = classify_actions(&page_url, &elements, config);
+                    actions = classify_actions(discover_base, &elements, config);
                 }
             }
-        }
-
-        if report.clicks_used >= config.max_clicks {
-            break;
         }
     }
     Ok(report)
@@ -915,11 +968,10 @@ pub fn capture_single_page<S: ExploreSession>(
     let mut report = ExploreReport::default();
     session.navigate(&strip_fragment(start_url))?;
     settle_session(session, config, &mut report)?;
-    report.pages_visited.push(strip_fragment(
-        &session
-            .current_url()
-            .unwrap_or_else(|_| start_url.to_string()),
-    ));
+    let visited = session
+        .current_url()
+        .unwrap_or_else(|_| start_url.to_string());
+    report.pages_visited.push(sanitize_url(&visited));
     Ok(report)
 }
 
@@ -964,24 +1016,15 @@ fn query_pairs(url: &str) -> Vec<HarNameValue> {
         .collect()
 }
 
-/// Redacts a WebSocket text payload before storage: JSON payloads go through
-/// the structured sanitizer, other payloads through secret-shape detection.
+/// Redacts a WebSocket text payload before storage: whole-payload JSON,
+/// envelope-prefixed JSON (e.g. Socket.IO `42["auth",{"token":"..."}]`), and
+/// secret-shaped text.
 fn sanitize_ws_text_payload(payload: &str) -> String {
-    if let Ok(parsed) = serde_json::from_str::<Value>(payload) {
-        let (clean, _count) = sanitize_json_value(&parsed);
-        return clean.to_string();
-    }
-    sanitize_secret_like_string(payload).unwrap_or_else(|| payload.to_string())
+    redact_ws_text_payload(payload).0
 }
 
-fn sanitize_ws_url(url: &str) -> String {
-    let Some(parsed) = parse_url(url) else {
-        return strip_fragment(url);
-    };
-    let Some(query) = &parsed.query else {
-        return strip_fragment(url);
-    };
-    let pairs: Vec<String> = query
+fn sanitize_query_string(query: &str) -> Vec<String> {
+    query
         .split('&')
         .filter(|pair| !pair.is_empty())
         .map(|pair| {
@@ -996,12 +1039,57 @@ fn sanitize_ws_url(url: &str) -> String {
                 format!("{name}={clean}")
             }
         })
-        .collect();
-    if pairs.is_empty() {
-        format!("{}{}", parsed.origin(), parsed.path)
-    } else {
-        format!("{}{}?{}", parsed.origin(), parsed.path, pairs.join("&"))
+        .collect()
+}
+
+/// Redacts credentials from a URL for safe storage or CLI display: removes
+/// userinfo (`user:pass@`), strips `#fragment`, and redacts sensitive query
+/// parameters (including percent-encoded parameter names such as `to%6ben`).
+#[must_use]
+pub fn sanitize_url(url: &str) -> String {
+    if let Some(parsed) = parse_url(url) {
+        let base = format!("{}{}", parsed.origin(), parsed.path);
+        let Some(query) = &parsed.query else {
+            return base;
+        };
+        let pairs = sanitize_query_string(query);
+        return if pairs.is_empty() {
+            base
+        } else {
+            format!("{base}?{}", pairs.join("&"))
+        };
     }
+
+    let without_fragment = strip_fragment(url);
+    let (base, query) = match without_fragment.split_once('?') {
+        Some((b, q)) => (b, Some(q)),
+        None => (without_fragment.as_str(), None),
+    };
+    let clean_base = if let Some((scheme, rest)) = base.split_once("://") {
+        let (raw_authority, path) = match rest.find('/') {
+            Some(idx) => (&rest[..idx], &rest[idx..]),
+            None => (rest, ""),
+        };
+        let authority = raw_authority
+            .rsplit_once('@')
+            .map_or(raw_authority, |(_, after)| after);
+        format!("{scheme}://{authority}{path}")
+    } else {
+        base.to_string()
+    };
+    let Some(query) = query else {
+        return clean_base;
+    };
+    let pairs = sanitize_query_string(query);
+    if pairs.is_empty() {
+        clean_base
+    } else {
+        format!("{clean_base}?{}", pairs.join("&"))
+    }
+}
+
+fn sanitize_ws_url(url: &str) -> String {
+    sanitize_url(url)
 }
 
 fn epoch_to_rfc3339(epoch_seconds: f64) -> String {
@@ -1077,6 +1165,21 @@ impl CaptureCollector {
         }
     }
 
+    fn apply_response_fields(entry: &mut HarEntry, response: &Value) {
+        entry.response.status = response.get("status").and_then(Value::as_u64).unwrap_or(0) as u16;
+        entry.response.status_text = response
+            .get("statusText")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        entry.response.headers = headers_from_object(response.get("headers"));
+        entry.response.content.mime_type = response
+            .get("mimeType")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+    }
+
     fn on_request_will_be_sent(&mut self, params: &Value) {
         let Some(request_id) = params.get("requestId").and_then(Value::as_str) else {
             return;
@@ -1111,24 +1214,68 @@ impl CaptureCollector {
                 text: Some(text.to_string()),
             }
         });
-        let _idx = self.entry_index(request_id, || HarEntry {
+        let new_entry = HarEntry {
             started_date_time: epoch_to_rfc3339(wall_time),
             time: 0.0,
             request: HarRequest {
-                method: method_name.clone(),
+                method: method_name,
                 url: url.clone(),
                 http_version: Some("HTTP/1.1".to_string()),
-                headers: headers.clone(),
+                headers,
                 query_string: query_pairs(&url),
                 cookies: Vec::new(),
-                post_data: post_data.clone(),
+                post_data,
                 body_size: None,
             },
             response: HarResponse::default(),
             pageref: None,
             initiator: None,
             web_socket_messages: Vec::new(),
-        });
+        };
+
+        // Chrome reuses `requestId` across redirect hops and attaches the
+        // previous hop's response as `redirectResponse`. Finalize the previous
+        // entry with that response and record the destination as a new entry.
+        if let Some(redirect_response) = params
+            .get("redirectResponse")
+            .filter(|value| !value.is_null())
+        {
+            let prev_idx = self.entry_index(request_id, || {
+                let prev_url = redirect_response
+                    .get("url")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string();
+                HarEntry {
+                    started_date_time: epoch_to_rfc3339(wall_time),
+                    time: 0.0,
+                    request: HarRequest {
+                        method: "GET".to_string(),
+                        url: prev_url.clone(),
+                        http_version: Some("HTTP/1.1".to_string()),
+                        headers: Vec::new(),
+                        query_string: query_pairs(&prev_url),
+                        cookies: Vec::new(),
+                        post_data: None,
+                        body_size: None,
+                    },
+                    response: HarResponse::default(),
+                    pageref: None,
+                    initiator: None,
+                    web_socket_messages: Vec::new(),
+                }
+            });
+            Self::apply_response_fields(&mut self.entries[prev_idx], redirect_response);
+            if let Some(&prev_start) = self.monotonic_start.get(request_id) {
+                self.entries[prev_idx].time = ((timestamp - prev_start) * 1000.0).max(0.0);
+            }
+            let next_idx = self.entries.len();
+            self.entries.push(new_entry);
+            self.index_by_request
+                .insert(request_id.to_string(), next_idx);
+        } else {
+            let _idx = self.entry_index(request_id, || new_entry);
+        }
         self.monotonic_start
             .insert(request_id.to_string(), timestamp);
     }
@@ -1166,19 +1313,7 @@ impl CaptureCollector {
                 web_socket_messages: Vec::new(),
             }
         });
-        let entry = &mut self.entries[idx];
-        entry.response.status = response.get("status").and_then(Value::as_u64).unwrap_or(0) as u16;
-        entry.response.status_text = response
-            .get("statusText")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_string();
-        entry.response.headers = headers_from_object(response.get("headers"));
-        entry.response.content.mime_type = response
-            .get("mimeType")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_string();
+        Self::apply_response_fields(&mut self.entries[idx], &response);
     }
 
     fn on_web_socket_created(&mut self, params: &Value) {

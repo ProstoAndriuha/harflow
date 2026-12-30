@@ -428,17 +428,25 @@ pub fn sanitize_header_value(name: &str, value: &str) -> (String, bool) {
     (value.to_string(), false)
 }
 
-/// Redacts a query parameter value when its key is sensitive or its value looks like a secret token.
+/// Redacts a query parameter value when its key is sensitive (after percent-decoding)
+/// or its value looks like a secret token.
 #[must_use]
 pub fn sanitize_query_param(name: &str, value: &str) -> (String, bool) {
-    if is_already_redacted(value) {
+    let decoded_name = percent_decode_form(name);
+    let decoded_value = percent_decode_form(value);
+    if is_already_redacted(value) || is_already_redacted(&decoded_value) {
         return (value.to_string(), false);
     }
-    if is_sensitive_key_name(name) {
-        let kind = normalize_key_snake(name);
-        return (RedactedValue::from_secret(kind, value).marker(), true);
+    if is_sensitive_key_name(&decoded_name) {
+        let kind = normalize_key_snake(&decoded_name);
+        return (
+            RedactedValue::from_secret(kind, &decoded_value).marker(),
+            true,
+        );
     }
-    if let Some(redacted) = sanitize_secret_like_string(value) {
+    if let Some(redacted) =
+        sanitize_secret_like_string(value).or_else(|| sanitize_secret_like_string(&decoded_value))
+    {
         return (redacted, true);
     }
     (value.to_string(), false)
@@ -491,6 +499,234 @@ pub fn sanitize_json_value(input: &Value) -> (Value, usize) {
         }
         _ => (input.clone(), 0),
     }
+}
+
+/// Sanitizes a WebSocket JSON tree, including nested JSON-encoded string frames
+/// such as SockJS `a["{\"token\":\"...\"}"]`.
+fn sanitize_ws_json_value(input: &Value) -> (Value, usize) {
+    let (sanitized, mut count) = sanitize_json_value(input);
+    match sanitized {
+        Value::Array(items) => {
+            let mut out = Vec::with_capacity(items.len());
+            for item in items {
+                match item {
+                    Value::String(ref s) => {
+                        let trimmed = s.trim();
+                        if (trimmed.starts_with('{') && trimmed.ends_with('}'))
+                            || (trimmed.starts_with('[') && trimmed.ends_with(']'))
+                        {
+                            if let Ok(nested) = serde_json::from_str::<Value>(trimmed) {
+                                let (clean_nested, nested_count) = sanitize_json_value(&nested);
+                                if nested_count > 0 {
+                                    count += nested_count;
+                                    out.push(Value::String(clean_nested.to_string()));
+                                    continue;
+                                }
+                            }
+                        }
+                        out.push(item);
+                    }
+                    other => out.push(other),
+                }
+            }
+            (Value::Array(out), count)
+        }
+        other => (other, count),
+    }
+}
+
+/// Attempts to parse an envelope-prefixed (and optionally NUL-terminated) JSON
+/// payload such as Socket.IO `42["auth",{"token":"..."}]` or SockJS `a[...]`.
+fn try_sanitize_enveloped_json(payload: &str) -> Option<(String, usize)> {
+    let stripped_end = payload.trim_end_matches(['\0', '\r', '\n', ' ', '\t']);
+    let suffix = &payload[stripped_end.len()..];
+    let expected_open = match stripped_end.as_bytes().last().copied() {
+        Some(b'}') => b'{',
+        Some(b']') => b'[',
+        _ => return None,
+    };
+
+    let mut attempts = 0usize;
+    for (idx, byte) in stripped_end.bytes().enumerate() {
+        if byte != expected_open {
+            continue;
+        }
+        attempts += 1;
+        if attempts > 16 {
+            break;
+        }
+        let candidate = &stripped_end[idx..];
+        if let Ok(parsed) = serde_json::from_str::<Value>(candidate) {
+            let (clean, count) = sanitize_ws_json_value(&parsed);
+            if count > 0 {
+                let prefix = &stripped_end[..idx];
+                return Some((format!("{prefix}{clean}{suffix}"), count));
+            }
+            return Some((payload.to_string(), 0));
+        }
+    }
+    None
+}
+
+fn sanitize_inline_text_secrets(payload: &str) -> (String, usize) {
+    let mut total = 0usize;
+    let mut lines_out = Vec::new();
+    let has_newlines = payload.contains('\n');
+    for line in payload.split('\n') {
+        let trimmed = line.trim_end_matches('\r');
+        let cr = &line[trimmed.len()..];
+        // Handle header-like lines (e.g. STOMP `authorization:Bearer ...` or `passcode:...`).
+        if let Some((raw_k, raw_v)) = trimmed.split_once(':') {
+            let key = raw_k.trim();
+            if !key.is_empty() && !key.contains(char::is_whitespace) {
+                let val_trimmed = raw_v.trim_start();
+                let leading_ws = &raw_v[..raw_v.len() - val_trimmed.len()];
+                let clean_val = val_trimmed.trim_end_matches('\0');
+                let trailing_nul = &val_trimmed[clean_val.len()..];
+                if !clean_val.is_empty() && !is_already_redacted(clean_val) {
+                    if is_sensitive_header_name(key) {
+                        let (redacted, changed) = sanitize_header_value(key, clean_val);
+                        if changed {
+                            total += 1;
+                            lines_out
+                                .push(format!("{raw_k}:{leading_ws}{redacted}{trailing_nul}{cr}"));
+                            continue;
+                        }
+                    } else if is_sensitive_key_name(key) || key.eq_ignore_ascii_case("passcode") {
+                        total += 1;
+                        let marker =
+                            RedactedValue::from_secret(normalize_key_snake(key), clean_val)
+                                .marker();
+                        lines_out.push(format!("{raw_k}:{leading_ws}{marker}{trailing_nul}{cr}"));
+                        continue;
+                    }
+                }
+            }
+        }
+
+        // Handle key=value query/form-style segments.
+        if trimmed.contains('=') && !trimmed.contains(char::is_whitespace) {
+            let (clean_form, _, count) = sanitize_form_urlencoded(trimmed);
+            if count > 0 {
+                total += count;
+                lines_out.push(format!("{clean_form}{cr}"));
+                continue;
+            }
+        }
+
+        // Scan whitespace-delimited tokens for `Bearer <tok>`, `Basic <tok>`, `Digest <tok>`,
+        // raw JWTs, or `key=value` assignments.
+        let mut rebuilt = String::with_capacity(trimmed.len());
+        let mut cursor = 0usize;
+        let bytes = trimmed.as_bytes();
+        while cursor < bytes.len() {
+            if bytes[cursor].is_ascii_whitespace() {
+                rebuilt.push(bytes[cursor] as char);
+                cursor += 1;
+                continue;
+            }
+            let start = cursor;
+            while cursor < bytes.len() && !bytes[cursor].is_ascii_whitespace() {
+                cursor += 1;
+            }
+            let token = &trimmed[start..cursor];
+            if token.eq_ignore_ascii_case("bearer")
+                || token.eq_ignore_ascii_case("basic")
+                || token.eq_ignore_ascii_case("digest")
+            {
+                let ws_start = cursor;
+                while cursor < bytes.len() && bytes[cursor].is_ascii_whitespace() {
+                    cursor += 1;
+                }
+                let secret_start = cursor;
+                while cursor < bytes.len() && !bytes[cursor].is_ascii_whitespace() {
+                    cursor += 1;
+                }
+                let secret = &trimmed[secret_start..cursor];
+                let candidate = format!("{token} {secret}");
+                if let Some(redacted) = sanitize_secret_like_string(&candidate) {
+                    total += 1;
+                    rebuilt.push_str(&redacted);
+                } else {
+                    rebuilt.push_str(&trimmed[start..ws_start]);
+                    rebuilt.push_str(&trimmed[ws_start..cursor]);
+                }
+                continue;
+            }
+            if let Some((k, v)) = token.split_once('=') {
+                let (clean_v, changed) = sanitize_query_param(k, v);
+                if changed {
+                    total += 1;
+                    rebuilt.push_str(k);
+                    rebuilt.push('=');
+                    rebuilt.push_str(&clean_v);
+                    continue;
+                }
+            }
+            if let Some(redacted) = sanitize_secret_like_string(token) {
+                total += 1;
+                rebuilt.push_str(&redacted);
+            } else {
+                rebuilt.push_str(token);
+            }
+        }
+        lines_out.push(format!("{rebuilt}{cr}"));
+    }
+
+    if total == 0 {
+        (payload.to_string(), 0)
+    } else if has_newlines {
+        (lines_out.join("\n"), total)
+    } else {
+        (lines_out.into_iter().next().unwrap_or_default(), total)
+    }
+}
+
+fn sanitize_single_ws_text_frame(payload: &str) -> (String, usize) {
+    if let Ok(parsed) = serde_json::from_str::<Value>(payload) {
+        let (clean, count) = sanitize_ws_json_value(&parsed);
+        return if count > 0 {
+            (clean.to_string(), count)
+        } else {
+            (payload.to_string(), 0)
+        };
+    }
+    if let Some((clean, count)) = try_sanitize_enveloped_json(payload) {
+        return (clean, count);
+    }
+    if let Some(redacted) = sanitize_secret_like_string(payload) {
+        return (redacted, 1);
+    }
+    sanitize_inline_text_secrets(payload)
+}
+
+/// Redacts secrets from a WebSocket text payload before storage: whole-payload
+/// JSON, SignalR `\x1e`-delimited JSON frames, envelope-prefixed JSON frames
+/// (e.g. Socket.IO `42["auth",{"token":"..."}]` and SockJS `a[...]`), auth
+/// tokens, and key/value credentials.
+#[must_use]
+pub fn sanitize_ws_text_payload(payload: &str) -> (String, usize) {
+    if payload.contains('\x1e') {
+        let mut total = 0usize;
+        let parts: Vec<String> = payload
+            .split('\x1e')
+            .map(|segment| {
+                if segment.is_empty() {
+                    String::new()
+                } else {
+                    let (clean, count) = sanitize_single_ws_text_frame(segment);
+                    total += count;
+                    clean
+                }
+            })
+            .collect();
+        return if total > 0 {
+            (parts.join("\x1e"), total)
+        } else {
+            (payload.to_string(), 0)
+        };
+    }
+    sanitize_single_ws_text_frame(payload)
 }
 
 /// Checks text exports (SDKs, reports) for obvious unredacted secret header/token leaks.
@@ -662,5 +898,72 @@ mod tests {
             .starts_with("[REDACTED:refresh_token:"));
         assert_eq!(clean["nextPageToken"], "cursor_2");
         assert_eq!(clean["tokenType"], "Bearer");
+    }
+
+    #[test]
+    fn percent_decodes_query_param_names_and_values_before_redaction() {
+        let (clean, changed) = sanitize_query_param("to%6ben", "hf_synthetic_encoded_tok");
+        assert!(changed);
+        assert!(clean.starts_with("[REDACTED:token:"), "{clean}");
+        assert!(!clean.contains("hf_synthetic_encoded_tok"));
+
+        let (clean_key, changed_key) =
+            sanitize_query_param("api%5Fkey", "hf_synthetic_encoded_key");
+        assert!(changed_key);
+        assert!(clean_key.starts_with("[REDACTED:api_key:"), "{clean_key}");
+
+        let (clean_bearer, changed_bearer) =
+            sanitize_query_param("auth", "Bearer%20hf_synthetic_bearer_tok");
+        assert!(changed_bearer);
+        assert!(
+            clean_bearer.starts_with("[REDACTED:bearer_token:"),
+            "{clean_bearer}"
+        );
+        assert!(!clean_bearer.contains("hf_synthetic_bearer_tok"));
+
+        let (benign, benign_changed) = sanitize_query_param("page", "2");
+        assert!(!benign_changed);
+        assert_eq!(benign, "2");
+    }
+
+    #[test]
+    fn sanitizes_enveloped_websocket_text_frames() {
+        let sio_sample = "hf_synthetic_sio_tok";
+        let socketio = format!(r#"42["auth",{{"token":"{sio_sample}","room":"lobby"}}]"#);
+        let (clean_sio, count_sio) = sanitize_ws_text_payload(&socketio);
+        assert_eq!(count_sio, 1);
+        assert!(clean_sio.starts_with("42["), "{clean_sio}");
+        assert!(clean_sio.contains("[REDACTED:token:"), "{clean_sio}");
+        assert!(clean_sio.contains("\"room\":\"lobby\""), "{clean_sio}");
+        assert!(!clean_sio.contains(sio_sample));
+
+        let ns_sample = "hf_synthetic_ns_key";
+        let namespaced = format!(r#"42/admin,7["login",{{"apiKey":"{ns_sample}"}}]"#);
+        let (clean_ns, count_ns) = sanitize_ws_text_payload(&namespaced);
+        assert_eq!(count_ns, 1);
+        assert!(clean_ns.starts_with("42/admin,7["), "{clean_ns}");
+        assert!(!clean_ns.contains(ns_sample));
+
+        let signalr = "{\"type\":1,\"arguments\":[{\"token\":\"hf_synthetic_sr_tok\"}]}\x1e";
+        let (clean_sr, count_sr) = sanitize_ws_text_payload(signalr);
+        assert_eq!(count_sr, 1);
+        assert!(clean_sr.ends_with('\x1e'));
+        assert!(!clean_sr.contains("hf_synthetic_sr_tok"));
+
+        let sockjs = r#"a["{\"token\":\"hf_synthetic_sjs_tok\",\"ok\":true}"]"#;
+        let (clean_sjs, count_sjs) = sanitize_ws_text_payload(sockjs);
+        assert_eq!(count_sjs, 1);
+        assert!(clean_sjs.starts_with("a["), "{clean_sjs}");
+        assert!(!clean_sjs.contains("hf_synthetic_sjs_tok"));
+
+        let stomp = "CONNECT\npasscode:hf_synthetic_stomp_pw\nlogin:guest\n\n\0";
+        let (clean_stomp, count_stomp) = sanitize_ws_text_payload(stomp);
+        assert_eq!(count_stomp, 1);
+        assert!(!clean_stomp.contains("hf_synthetic_stomp_pw"));
+        assert!(clean_stomp.contains("login:guest"));
+
+        let (plain, plain_count) = sanitize_ws_text_payload("Hello, WebSockets!");
+        assert_eq!(plain_count, 0);
+        assert_eq!(plain, "Hello, WebSockets!");
     }
 }

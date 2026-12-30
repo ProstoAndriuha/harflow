@@ -199,7 +199,7 @@ fn evaluate_result(expression: &str) -> Value {
     }
 }
 
-fn handle_connection(mut stream: TcpStream, port: u16) {
+fn handle_connection(mut stream: TcpStream, port: u16, extra_events: Vec<Value>) {
     // Read the HTTP request head, keeping any leftover bytes for WS frames.
     let mut buf: Vec<u8> = Vec::new();
     let mut chunk = [0u8; 4096];
@@ -252,7 +252,7 @@ fn handle_connection(mut stream: TcpStream, port: u16) {
                 .to_string();
             let result = match method.as_str() {
                 "Page.navigate" => {
-                    for event in navigation_events() {
+                    for event in navigation_events().into_iter().chain(extra_events.clone()) {
                         let frame = encode_server_text_frame(&event.to_string());
                         if stream.write_all(&frame).is_err() {
                             return;
@@ -284,24 +284,29 @@ fn handle_connection(mut stream: TcpStream, port: u16) {
     }
 }
 
-fn spawn_fake_chrome() -> u16 {
+fn spawn_fake_chrome_with_events(extra_events: Vec<Value>) -> u16 {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind fake chrome");
     let port = listener.local_addr().expect("fake chrome addr").port();
     std::thread::spawn(move || {
         for stream in listener.incoming() {
             match stream {
                 Ok(stream) => {
+                    let events = extra_events.clone();
                     // Handle each connection on its own thread so a
                     // long-lived WebSocket connection does not block the
                     // HTTP endpoint (slower scheduling on Windows makes the
                     // sequential version flaky there).
-                    std::thread::spawn(move || handle_connection(stream, port));
+                    std::thread::spawn(move || handle_connection(stream, port, events));
                 }
                 Err(_) => break,
             }
         }
     });
     port
+}
+
+fn spawn_fake_chrome() -> u16 {
+    spawn_fake_chrome_with_events(Vec::new())
 }
 
 // ---------------------------------------------------------------------------
@@ -458,4 +463,126 @@ fn capture_explore_via_fake_cdp_redacts_before_saving() {
     );
 
     let _ = fs::remove_dir_all(&project_dir);
+}
+
+#[test]
+fn capture_output_redacts_url_credentials_userinfo_and_fragments() {
+    let port = spawn_fake_chrome();
+    let user = "alice";
+    let cred = "hf_synthetic_url_pass";
+    let tok = "hf_synthetic_url_tok";
+    let frag = "hf_synthetic_frag";
+    let sensitive_url =
+        format!("https://{user}:{cred}@app.example.test/?to%6ben={tok}&page=1#{frag}");
+
+    for as_json in [true, false] {
+        let project_dir = std::env::temp_dir().join(format!("harflow_cap_red_{}", Uuid::new_v4()));
+        let mut args = vec![
+            "capture".to_string(),
+            sensitive_url.to_string(),
+            "--cdp-url".to_string(),
+            format!("http://127.0.0.1:{port}"),
+            "--project".to_string(),
+            project_dir.to_string_lossy().into_owned(),
+            "--quiet-window-ms".to_string(),
+            "30".to_string(),
+        ];
+        if as_json {
+            args.push("--json".to_string());
+        }
+
+        let out = Command::new(bin_path())
+            .args(&args)
+            .output()
+            .expect("run capture with credentialed url");
+        assert!(
+            out.status.success(),
+            "stderr: {}\nstdout: {}",
+            String::from_utf8_lossy(&out.stderr),
+            String::from_utf8_lossy(&out.stdout)
+        );
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        for leaked in [
+            "alice",
+            "hf_synthetic_url_pass",
+            "hf_synthetic_url_tok",
+            "hf_synthetic_frag",
+        ] {
+            assert!(
+                !stdout.contains(leaked),
+                "stdout (json={as_json}) leaked '{leaked}': {stdout}"
+            );
+        }
+        assert!(
+            stdout.contains("[REDACTED:token:"),
+            "expected redacted token marker in stdout (json={as_json}): {stdout}"
+        );
+        let _ = fs::remove_dir_all(&project_dir);
+    }
+}
+
+#[test]
+fn capture_applies_config_import_limits_and_strict_mode() {
+    // 1. --config maxEntries=1 must reject a 2-entry capture (HTTP + WebSocket).
+    let port = spawn_fake_chrome();
+    let base = std::env::temp_dir().join(format!("harflow_cap_cfg_{}", Uuid::new_v4()));
+    fs::create_dir_all(&base).expect("create temp dir");
+    let cfg_path = base.join("config.json");
+    fs::write(&cfg_path, r#"{"maxEntries": 1}"#).expect("write config");
+    let project_dir = base.join("proj-limit");
+
+    let out = Command::new(bin_path())
+        .args([
+            "capture",
+            "https://app.example.test/",
+            "--cdp-url",
+            &format!("http://127.0.0.1:{port}"),
+            "--project",
+            project_dir.to_str().expect("project path"),
+            "--config",
+            cfg_path.to_str().expect("config path"),
+            "--quiet-window-ms",
+            "30",
+        ])
+        .output()
+        .expect("run capture with maxEntries=1 config");
+    assert_eq!(
+        out.status.code(),
+        Some(3),
+        "expected exit code 3 from maxEntries limit; stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    // 2. --strict must fail when a malformed/partial entry (empty URL) is skipped.
+    let strict_port = spawn_fake_chrome_with_events(vec![json!({
+        "method": "Network.webSocketFrameReceived",
+        "params": {
+            "requestId": "ws-orphan",
+            "response": { "opcode": 1, "payloadData": "{\"orphan\":true}" }
+        }
+    })]);
+    let strict_proj = base.join("proj-strict");
+    let strict_out = Command::new(bin_path())
+        .args([
+            "capture",
+            "https://app.example.test/",
+            "--cdp-url",
+            &format!("http://127.0.0.1:{strict_port}"),
+            "--project",
+            strict_proj.to_str().expect("strict project path"),
+            "--quiet-window-ms",
+            "30",
+            "--strict",
+        ])
+        .output()
+        .expect("run capture with --strict");
+    assert_eq!(
+        strict_out.status.code(),
+        Some(3),
+        "expected exit code 3 in --strict mode; stderr: {}\nstdout: {}",
+        String::from_utf8_lossy(&strict_out.stderr),
+        String::from_utf8_lossy(&strict_out.stdout)
+    );
+
+    let _ = fs::remove_dir_all(&base);
 }

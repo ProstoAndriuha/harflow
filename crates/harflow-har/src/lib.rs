@@ -73,6 +73,37 @@ pub struct HarEntry {
     pub pageref: Option<String>,
     #[serde(rename = "_initiator", default)]
     pub initiator: Option<HarInitiator>,
+    /// WebSocket frames for this entry (CDP capture extension, HAR 1.2 `_webSocketMessages`).
+    #[serde(
+        rename = "_webSocketMessages",
+        default,
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub web_socket_messages: Vec<HarWebSocketMessage>,
+}
+
+/// A single WebSocket frame recorded for a HAR entry.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HarWebSocketMessage {
+    /// `"send"` for client-to-server frames, `"receive"` for server-to-client frames.
+    #[serde(rename = "type")]
+    pub message_type: String,
+    /// RFC 6455 opcode: 1 = text, 2 = binary, 8 = close, 9 = ping, 10 = pong.
+    #[serde(default)]
+    pub opcode: u8,
+    /// Frame payload. Text frames carry their (secret-redacted) payload text;
+    /// binary frames carry the CDP base64 payload. Accepts Chrome DevTools'
+    /// `data` field name via serde alias.
+    #[serde(
+        default,
+        alias = "data",
+        deserialize_with = "deserialize_string_or_null"
+    )]
+    pub payload: String,
+    /// Frame timestamp as seconds since the Unix epoch, when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time: Option<f64>,
 }
 
 fn deserialize_string_or_null<'de, D>(deserializer: D) -> Result<String, D::Error>
@@ -704,5 +735,32 @@ mod tests {
         let truncated = br#"{"log":{"version":"1.2","entries":[{"request":{"method":"GET""#;
         let err_trunc = parse_har_bytes(truncated, &ImportLimits::default()).unwrap_err();
         assert_eq!(err_trunc.exit_code().as_i32(), 3);
+    }
+
+    #[test]
+    fn parses_chrome_websocket_messages_using_data_alias() {
+        let raw = br#"{
+          "log": {
+            "version": "1.2",
+            "entries": [
+              {
+                "request": { "method": "GET", "url": "wss://stream.example.test/ws" },
+                "response": { "status": 101 },
+                "_webSocketMessages": [
+                  { "type": "send", "time": 1700000000.1, "opcode": 1, "data": "Hello, WebSockets!" },
+                  { "type": "receive", "time": 1700000000.2, "opcode": 1, "payload": "Legacy payload" },
+                  { "type": "receive", "opcode": 1, "data": null }
+                ]
+              }
+            ]
+          }
+        }"#;
+
+        let parsed = parse_har_bytes(raw, &ImportLimits::default()).expect("parse chrome ws har");
+        let msgs = &parsed.log.entries[0].web_socket_messages;
+        assert_eq!(msgs.len(), 3);
+        assert_eq!(msgs[0].payload, "Hello, WebSockets!");
+        assert_eq!(msgs[1].payload, "Legacy payload");
+        assert_eq!(msgs[2].payload, "");
     }
 }

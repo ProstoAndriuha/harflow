@@ -10,6 +10,7 @@ path = "src/main.rs"
 
 [dependencies]
 clap = { workspace = true }
+harflow-capture = { path = "../harflow-capture" }
 harflow-core = { path = "../harflow-core" }
 harflow-generator = { path = "../harflow-generator" }
 harflow-graph = { path = "../harflow-graph" }

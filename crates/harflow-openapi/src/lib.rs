@@ -726,6 +726,254 @@ fn yaml_quote_string(s: &str) -> String {
     format!("\"{escaped}\"")
 }
 
+/// Structural or security conformance issue found when validating an OpenAPI 3.1 document.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenApiValidationIssue {
+    pub code: String,
+    pub path: String,
+    pub message: String,
+}
+
+/// Validates an emitted `OpenApiDocument` against core OpenAPI 3.1.0 structural and security invariants.
+#[must_use]
+pub fn validate_openapi_document(doc: &OpenApiDocument) -> Vec<OpenApiValidationIssue> {
+    let mut issues = Vec::new();
+
+    if !doc.openapi.starts_with("3.1.") {
+        issues.push(OpenApiValidationIssue {
+            code: "OPENAPI_INVALID_VERSION".to_string(),
+            path: "$.openapi".to_string(),
+            message: format!("expected OpenAPI 3.1.x version, got '{}'", doc.openapi),
+        });
+    }
+    if doc.info.title.trim().is_empty() {
+        issues.push(OpenApiValidationIssue {
+            code: "OPENAPI_MISSING_TITLE".to_string(),
+            path: "$.info.title".to_string(),
+            message: "info.title must not be empty".to_string(),
+        });
+    }
+    if doc.info.version.trim().is_empty() {
+        issues.push(OpenApiValidationIssue {
+            code: "OPENAPI_MISSING_VERSION".to_string(),
+            path: "$.info.version".to_string(),
+            message: "info.version must not be empty".to_string(),
+        });
+    }
+
+    for (idx, req) in doc.security.iter().enumerate() {
+        for scheme_name in req.keys() {
+            if !doc.components.security_schemes.contains_key(scheme_name) {
+                issues.push(OpenApiValidationIssue {
+                    code: "OPENAPI_UNRESOLVED_SECURITY_SCHEME".to_string(),
+                    path: format!("$.security[{idx}].{scheme_name}"),
+                    message: format!(
+                        "security requirement references unknown scheme '{scheme_name}'"
+                    ),
+                });
+            }
+        }
+    }
+
+    let mut seen_operation_ids: BTreeSet<String> = BTreeSet::new();
+    const HTTP_METHODS: &[&str] = &[
+        "get", "post", "put", "patch", "delete", "head", "options", "trace",
+    ];
+
+    for (path_key, path_item) in &doc.paths {
+        if !path_key.starts_with('/') {
+            issues.push(OpenApiValidationIssue {
+                code: "OPENAPI_INVALID_PATH_KEY".to_string(),
+                path: format!("$.paths.{path_key}"),
+                message: format!("path key '{path_key}' must start with '/'"),
+            });
+        }
+
+        let template_params = match extract_path_template_params(path_key) {
+            Ok(params) => params,
+            Err(err) => {
+                issues.push(OpenApiValidationIssue {
+                    code: "OPENAPI_MALFORMED_PATH_TEMPLATE".to_string(),
+                    path: format!("$.paths.{path_key}"),
+                    message: err,
+                });
+                Vec::new()
+            }
+        };
+
+        if let Some(path_obj) = path_item.as_object() {
+            for (method, op_val) in path_obj {
+                if !HTTP_METHODS.contains(&method.as_str()) {
+                    continue;
+                }
+                let op_path = format!("$.paths.{path_key}.{method}");
+                let Some(op_obj) = op_val.as_object() else {
+                    issues.push(OpenApiValidationIssue {
+                        code: "OPENAPI_INVALID_OPERATION".to_string(),
+                        path: op_path,
+                        message: "operation must be a JSON object".to_string(),
+                    });
+                    continue;
+                };
+
+                if let Some(op_id) = op_obj.get("operationId").and_then(Value::as_str) {
+                    if !seen_operation_ids.insert(op_id.to_string()) {
+                        issues.push(OpenApiValidationIssue {
+                            code: "OPENAPI_DUPLICATE_OPERATION_ID".to_string(),
+                            path: format!("{op_path}.operationId"),
+                            message: format!("duplicate operationId '{op_id}'"),
+                        });
+                    }
+                }
+
+                let responses_ok = op_obj
+                    .get("responses")
+                    .and_then(Value::as_object)
+                    .is_some_and(|r| !r.is_empty());
+                if !responses_ok {
+                    issues.push(OpenApiValidationIssue {
+                        code: "OPENAPI_MISSING_RESPONSES".to_string(),
+                        path: format!("{op_path}.responses"),
+                        message: "operation must declare at least one response".to_string(),
+                    });
+                }
+
+                let declared_path_params: BTreeMap<String, bool> = op_obj
+                    .get("parameters")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|param| {
+                        let p = param.as_object()?;
+                        if p.get("in").and_then(Value::as_str) != Some("path") {
+                            return None;
+                        }
+                        let name = p.get("name").and_then(Value::as_str)?.to_string();
+                        let required = p.get("required").and_then(Value::as_bool).unwrap_or(false);
+                        Some((name, required))
+                    })
+                    .collect();
+
+                for param_name in &template_params {
+                    match declared_path_params.get(param_name) {
+                        None => issues.push(OpenApiValidationIssue {
+                            code: "OPENAPI_MISSING_PATH_PARAMETER".to_string(),
+                            path: format!("{op_path}.parameters"),
+                            message: format!(
+                                "path template parameter '{{{param_name}}}' is not declared in parameters"
+                            ),
+                        }),
+                        Some(false) => issues.push(OpenApiValidationIssue {
+                            code: "OPENAPI_PATH_PARAMETER_NOT_REQUIRED".to_string(),
+                            path: format!("{op_path}.parameters"),
+                            message: format!(
+                                "path parameter '{param_name}' must have required: true"
+                            ),
+                        }),
+                        Some(true) => {}
+                    }
+                }
+            }
+        }
+
+        collect_unresolved_refs(
+            path_item,
+            &format!("$.paths.{path_key}"),
+            &doc.components.schemas,
+            &mut issues,
+        );
+    }
+
+    for (schema_name, schema_val) in &doc.components.schemas {
+        collect_unresolved_refs(
+            schema_val,
+            &format!("$.components.schemas.{schema_name}"),
+            &doc.components.schemas,
+            &mut issues,
+        );
+    }
+
+    if let Ok(rendered) = serde_json::to_string(doc) {
+        if contains_unredacted_secret_marker(&rendered) {
+            issues.push(OpenApiValidationIssue {
+                code: "OPENAPI_UNREDACTED_SECRET".to_string(),
+                path: "$".to_string(),
+                message: "OpenAPI document contains an unredacted secret marker".to_string(),
+            });
+        }
+    }
+
+    issues
+}
+
+fn extract_path_template_params(path: &str) -> Result<Vec<String>, String> {
+    let mut params = Vec::new();
+    let mut current: Option<String> = None;
+    for ch in path.chars() {
+        match ch {
+            '{' => {
+                if current.is_some() {
+                    return Err(format!("nested '{{' in path template '{path}'"));
+                }
+                current = Some(String::new());
+            }
+            '}' => {
+                let Some(name) = current.take() else {
+                    return Err(format!("unmatched '}}' in path template '{path}'"));
+                };
+                if name.trim().is_empty() {
+                    return Err(format!(
+                        "empty '{{}}' placeholder in path template '{path}'"
+                    ));
+                }
+                params.push(name);
+            }
+            _ => {
+                if let Some(buf) = current.as_mut() {
+                    buf.push(ch);
+                }
+            }
+        }
+    }
+    if current.is_some() {
+        return Err(format!("unclosed '{{' in path template '{path}'"));
+    }
+    Ok(params)
+}
+
+fn collect_unresolved_refs(
+    value: &Value,
+    json_path: &str,
+    schemas: &BTreeMap<String, Value>,
+    issues: &mut Vec<OpenApiValidationIssue>,
+) {
+    match value {
+        Value::Object(map) => {
+            if let Some(Value::String(reference)) = map.get("$ref") {
+                if let Some(name) = reference.strip_prefix("#/components/schemas/") {
+                    if !schemas.contains_key(name) {
+                        issues.push(OpenApiValidationIssue {
+                            code: "OPENAPI_UNRESOLVED_SCHEMA_REF".to_string(),
+                            path: format!("{json_path}.$ref"),
+                            message: format!("unresolved schema reference '{reference}'"),
+                        });
+                    }
+                }
+            }
+            for (k, v) in map {
+                collect_unresolved_refs(v, &format!("{json_path}.{k}"), schemas, issues);
+            }
+        }
+        Value::Array(items) => {
+            for (idx, item) in items.iter().enumerate() {
+                collect_unresolved_refs(item, &format!("{json_path}[{idx}]"), schemas, issues);
+            }
+        }
+        _ => {}
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use harflow_model::{AuthFlow, Endpoint, SchemaDefinition, SchemaField};

@@ -106,11 +106,34 @@ impl fmt::Display for RedactedValue {
     }
 }
 
+const SENSITIVE_HEADER_SUFFIXES: &[&str] = &[
+    "-token",
+    "-secret",
+    "-api-key",
+    "-apikey",
+    "-auth",
+    "-password",
+    "-passwd",
+    "-session",
+    "-session-id",
+    "-credential",
+];
+
 /// Returns true if an HTTP header name holds credentials or session tokens.
 #[must_use]
 pub fn is_sensitive_header_name(name: &str) -> bool {
     let lower = name.trim().to_ascii_lowercase();
-    SENSITIVE_HEADERS.contains(&lower.as_str())
+    if SENSITIVE_HEADERS.contains(&lower.as_str()) {
+        return true;
+    }
+    let normalized = normalize_key_snake(&lower);
+    let stripped = normalized.strip_prefix("x_").unwrap_or(&normalized);
+    if NON_SECRET_KEY_ALLOWLIST.contains(&stripped) {
+        return false;
+    }
+    SENSITIVE_HEADER_SUFFIXES
+        .iter()
+        .any(|suffix| lower.ends_with(suffix))
 }
 
 /// Normalizes `camelCase`, `kebab-case`, and `snake_case` key names into canonical lowercase `snake_case`.
@@ -417,6 +440,8 @@ pub fn sanitize_header_value(name: &str, value: &str) -> (String, bool) {
                     );
                 }
             }
+        } else if let Some(redacted) = sanitize_secret_like_string(value) {
+            return (redacted, true);
         }
         return (RedactedValue::from_secret(base_kind, value).marker(), true);
     }

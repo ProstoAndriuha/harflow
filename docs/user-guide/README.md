@@ -25,6 +25,8 @@ harflow export ./my-project --format openapi --output ./out
 harflow report ./my-project --format markdown --output ./out
 ```
 
+By default, the CLI skips malformed entries (including non-empty invalid RFC 3339 timestamps) and reports the skipped count. Use `--strict` to return exit code 3 when entries are skipped. Partial entries with missing, null, or blank timestamps and empty response content remain importable.
+
 ## Web Console (`apps/web`)
 
 Start the frontend development server:

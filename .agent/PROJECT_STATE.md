@@ -40,3 +40,7 @@
 ## Issue #3 — Header redaction coverage
 
 Added normalizer regression coverage for mixed-case sensitive headers, cookie fallback and in-memory/streaming parity. Existing sanitizer behavior is unchanged. Full local Rust/frontend gates passed; see the issue #3 checkpoint for commands and limitations.
+
+## Issue #2 — Malformed HAR entry diagnostics
+
+The Rust import parser now rejects non-empty timestamps it cannot parse as RFC 3339, reporting their indices through the existing skip path. Missing, null and blank timestamps and empty response content remain supported. Local Rust and frontend gates passed; see the issue #2 checkpoint. Hosted verification and maintainer review are pending.

@@ -103,3 +103,7 @@ Priorities: `P0` (Critical) | `P1` (Core) | `P2` (Important) | `P3` (Enhancement
 Status: DONE. Verified the existing sanitizer through the normalizer for mixed-case sensitive headers, header-derived cookies, benign-header preservation, and equivalent in-memory/streaming imports. Use synthetic values only. Run the normalizer tests, security tests and repository quality gates; record actual results before marking complete.
 
 Verification: 60 Rust workspace tests passed; formatting and strict workspace clippy passed; security all-target tests passed; frontend lint, typecheck, 19 tests and build passed. A deliberate API-key sanitizer bypass failed the new regression test; the restored implementation passed. Independent review found no issues. Production sanitizer behavior is unchanged.
+
+## Upstream issue #2 — Malformed HAR entries (P1-01)
+
+Status: IN_REVIEW. Invalid non-empty timestamps now use the existing malformed-entry path; supported partial entries and empty response content are retained. Two regression tests fail against the unfixed parser and pass with the fix; local Rust and frontend gates pass.

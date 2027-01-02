@@ -367,6 +367,7 @@ dependencies = [
 name = "harflow-har"
 version = "0.2.0"
 dependencies = [
+ "chrono",
  "flate2",
  "harflow-core",
  "serde",

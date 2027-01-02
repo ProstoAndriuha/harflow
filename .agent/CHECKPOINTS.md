@@ -190,3 +190,15 @@
   - Web SDK & Export Studio (`SdkStudioPage`) with EN/RU i18n parity and Vitest coverage.
   - 100-endpoint Python + TypeScript SDK generation benchmark (`phase5_bench`) well under `< 2s` budget.
 - **Recommended Next Task:** `P6-01` (Mock Replay server & Validation Center).
+
+## Issue #2 — Malformed HAR entry handling
+
+- Timestamp: 2027-01-01 UTC.
+- Task: P1-01, upstream issue #2 (IN_REVIEW).
+- Changed modules: `harflow-har` validation and regression fixtures; existing workspace chrono dependency; CLI user guide, changelog and scoped task records.
+- Reproduction: the original CLI accepted a non-empty invalid timestamp with zero skips even under `--strict`. The fixed CLI reports one skipped entry and strict exit code 3. Empty arrays and supported partial entries remain importable.
+- Local verification: two regression tests failed on the unfixed parser; 8/8 parser tests and 108/108 workspace tests passed after the fix. Rust format, clippy, CLI integration (14 tests), repository hygiene gate and release build passed with Rust 1.100.0. Node 22.24.0 and pnpm 11.8.0 frozen install, lint, typecheck, 20 tests and build passed.
+- Release benchmark (five runs): 1,000 requests p95 33.16 ms, 10,000 requests p95 669.69 ms; doctor startup < 2 ms in five runs.
+- Local limitations: Linux only; hosted CI, platform matrix and maintainer review remain pending. Build resource settings disable incremental compilation and debug symbols, without changing tests or features.
+- Base: `7e63862b8999d7a60ec88ac5446ae6cb3e9275e6`; no remote sync or push to upstream.
+- Next task: maintainer review of issue #2; existing roadmap unchanged.

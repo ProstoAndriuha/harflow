@@ -15,6 +15,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   - HAR 1.2 `_webSocketMessages` entries (`harflow-har`) are preserved through normalization into project storage (`harflow-normalizer`).
   - Bare `token` keys are now treated as sensitive by `harflow-security` (allowlisted pagination tokens such as `page_token` remain preserved).
 
+### Fixed
+
+- HAR import now skips entries with non-empty invalid timestamps and reports them through the existing skipped-entry diagnostics (issue #2). Missing timestamps and empty response content remain supported.
+
 ## [0.2.0] - 2026-12-12
 
 ### Added

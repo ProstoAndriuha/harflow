@@ -598,6 +598,11 @@ fn parse_and_validate_entry(raw_val: Value) -> Result<HarEntry, String> {
     if entry.request.url.trim().is_empty() {
         return Err("missing request.url".to_string());
     }
+    // Partial captures may omit the timestamp, but a supplied value must be parseable.
+    let timestamp = entry.started_date_time.trim();
+    if !timestamp.is_empty() && chrono::DateTime::parse_from_rfc3339(timestamp).is_err() {
+        return Err("invalid startedDateTime".to_string());
+    }
     Ok(entry)
 }
 
@@ -665,6 +670,125 @@ mod tests {
                 .as_ref()
                 .map(|i| i.initiator_type.as_str()),
             Some("script")
+        );
+    }
+
+    #[test]
+    fn reports_malformed_entries_and_preserves_partial_entries() {
+        let raw = br#"{
+          "log": {
+            "version": "1.2",
+            "entries": [
+              {
+                "request": {"method": "GET", "url": "https://api.example.test/valid"},
+                "response": {"status": 200, "content": {}},
+                "startedDateTime": "2027-01-01T23:00:00Z"
+              },
+              {},
+              null,
+              {"request": {"method": "GET"}},
+              {
+                "request": {"method": "GET", "url": " "},
+                "response": {"status": 200, "content": {}},
+                "startedDateTime": "2027-01-01T23:00:00Z"
+              },
+              {
+                "request": {"method": "GET", "url": "https://api.example.test/empty-content"},
+                "response": {"status": 200, "content": {}},
+                "startedDateTime": "2027-01-01T23:00:00Z"
+              },
+              {
+                "request": {"method": "GET", "url": "https://api.example.test/invalid-time"},
+                "response": {"status": 200, "content": {}},
+                "startedDateTime": "not-a-date"
+              },
+              {
+                "request": {"method": "GET", "url": "https://api.example.test/missing-time"},
+                "response": {"status": 200, "content": {}}
+              },
+              {
+                "request": {"method": "GET", "url": "https://api.example.test/blank-time"},
+                "response": {"status": 200, "content": {}},
+                "startedDateTime": ""
+              },
+              {
+                "request": {"method": "GET", "url": "https://api.example.test/numeric-time"},
+                "response": {"status": 200, "content": {}},
+                "startedDateTime": 23
+              },
+              {
+                "request": {"method": "GET", "url": "https://api.example.test/offset"},
+                "response": {"status": 200, "content": {}},
+                "startedDateTime": "2027-01-02T01:00:01.001+02:00"
+              },
+              {
+                "request": {"method": "GET", "url": "https://api.example.test/null-time"},
+                "response": {"status": 200, "content": {}},
+                "startedDateTime": null
+              },
+              {
+                "request": {"method": "GET", "url": "https://api.example.test/impossible-date"},
+                "startedDateTime": "2027-02-30T00:00:00Z"
+              }
+            ]
+          }
+        }"#;
+        let mut collected = Vec::new();
+        let summary = stream_har_reader(&raw[..], &ImportLimits::default(), |index, entry| {
+            collected.push((index, entry));
+            Ok(())
+        })
+        .expect("malformed entries can be skipped");
+
+        assert_eq!(
+            summary
+                .skipped_entries
+                .iter()
+                .map(|warning| warning.index)
+                .collect::<Vec<_>>(),
+            vec![1, 2, 3, 4, 6, 9, 12]
+        );
+        assert_eq!(summary.skipped_entries[4].reason, "invalid startedDateTime");
+        assert_eq!(summary.skipped_entries[6].reason, "invalid startedDateTime");
+        assert_eq!(summary.processed_entries, 6);
+        assert_eq!(
+            collected
+                .iter()
+                .map(|(index, _)| *index)
+                .collect::<Vec<_>>(),
+            vec![0, 5, 7, 8, 10, 11]
+        );
+        assert_eq!(collected[1].1.response.content, HarContent::default());
+        assert_eq!(collected[2].1.started_date_time, "");
+        assert_eq!(collected[3].1.started_date_time, "");
+        assert_eq!(
+            collected[4].1.started_date_time,
+            "2027-01-02T01:00:01.001+02:00"
+        );
+        assert_eq!(collected[5].1.started_date_time, "");
+    }
+
+    #[test]
+    fn strict_parser_rejects_invalid_timestamp() {
+        let raw = br#"{
+          "log": {
+            "version": "1.2",
+            "entries": [{
+              "startedDateTime": "not-a-date",
+              "request": {"method": "GET", "url": "https://api.example.test/invalid-time"}
+            }]
+          }
+        }"#;
+        let limits = ImportLimits {
+            tolerate_partial_entries: false,
+            ..ImportLimits::default()
+        };
+        let err = parse_har_bytes(raw, &limits).unwrap_err();
+        assert_eq!(err.exit_code().as_i32(), 3);
+        assert!(
+            err.to_string()
+                .contains("invalid HAR entry at index 0: invalid startedDateTime"),
+            "{err}"
         );
     }
 
